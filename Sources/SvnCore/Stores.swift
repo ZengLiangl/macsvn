@@ -59,6 +59,8 @@ public final class AppDatabase {
         status.roots.removeAll { PathID.normalize($0) == path }
         status.scanned.removeAll { PathID.normalize($0) == path }
         status.badges = status.badges.filter { !PathID.isInside($0.key, root: path) }
+        status.unversionedPaths = status.unversionedPaths.filter { !PathID.isInside($0, root: path) }
+        status.changeCounts.removeValue(forKey: path)
         status.updatedAt = Date()
         write(status, file: "status.json")
         lock.unlock()
@@ -90,7 +92,14 @@ public final class AppDatabase {
         SupportPaths.postChanged()
     }
 
-    public func replaceStatus(root: String, badges: [String: String], scanned: Bool, needsLock: [String]? = nil) {
+    public func replaceStatus(
+        root: String,
+        badges: [String: String],
+        scanned: Bool,
+        needsLock: [String]? = nil,
+        changeCount: Int? = nil,
+        unversionedPaths: [String]? = nil
+    ) {
         lock.lock()
         var status = readStatusUnlocked()
         let root = PathID.normalize(root)
@@ -106,6 +115,14 @@ public final class AppDatabase {
         status.badges = status.badges.filter { !PathID.isInside($0.key, root: root) }
         for (key, value) in badges {
             status.badges[PathID.normalize(key)] = value
+        }
+        if let changeCount {
+            status.changeCounts[root] = changeCount
+        }
+        if let unversionedPaths {
+            status.unversionedPaths = status.unversionedPaths.filter { !PathID.isInside($0, root: root) }
+            status.unversionedPaths.append(contentsOf: unversionedPaths.map(PathID.normalize))
+            status.unversionedPaths.sort()
         }
         if let needsLock {
             status.needsLock = status.needsLock.filter { !PathID.isInside($0, root: root) }

@@ -24,6 +24,47 @@ public enum SvnXML {
         NeedsLockXML(cwd: cwd).parse(xml)
     }
 
+    /// 解析 `svn proplist --xml -v` 的输出。
+    public static func parseProperties(_ xml: String) -> [SvnPropertyEntry] {
+        PropertiesXML().parse(xml)
+    }
+
+    /// 解析 `svn list --xml` 的输出。
+    public static func parseList(_ xml: String) -> [RepoListEntry] {
+        ListXML().parse(xml)
+    }
+
+    /// 解析 `svn blame --xml` 并与源码文本合并为逐行追溯记录。
+    public static func parseBlame(_ xml: String, content: String) -> [BlameLine] {
+        BlameXML().parse(xml, content: content)
+    }
+
+    /// 解析 `svn x-shelf-list` 的文本输出。
+    public static func parseShelves(_ text: String) -> [ShelfItem] {
+        var items: [ShelfItem] = []
+        var currentName: String?
+        var currentDetails: [String] = []
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            if !line.hasPrefix(" ") && !line.hasPrefix("\t") {
+                if let name = currentName {
+                    items.append(ShelfItem(name: name, summary: currentDetails.joined(separator: " · ")))
+                }
+                let parts = trimmed.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+                currentName = String(parts[0])
+                currentDetails = parts.count > 1 ? [String(parts[1]).trimmingCharacters(in: .whitespaces)] : []
+            } else {
+                currentDetails.append(trimmed)
+            }
+        }
+        if let name = currentName {
+            items.append(ShelfItem(name: name, summary: currentDetails.joined(separator: " · ")))
+        }
+        return items
+    }
+
 }
 
 public enum BadgeMap {
@@ -264,5 +305,177 @@ private final class NeedsLockXML: NSObject, XMLParserDelegate {
         }
         current = nil
         hasProperty = false
+    }
+}
+
+private final class PropertiesXML: NSObject, XMLParserDelegate {
+    private var entries: [SvnPropertyEntry] = []
+    private var propName: String?
+    private var text = ""
+
+    func parse(_ xml: String) -> [SvnPropertyEntry] {
+        let parser = XMLParser(data: Data(xml.utf8))
+        parser.delegate = self
+        parser.parse()
+        return entries
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement name: String,
+        namespaceURI: String?,
+        qualifiedName: String?,
+        attributes: [String: String] = [:]
+    ) {
+        if name == "property" {
+            propName = attributes["name"]
+            text = ""
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if propName != nil { text += string }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        if name == "property", let propName {
+            entries.append(SvnPropertyEntry(name: propName, value: text))
+            self.propName = nil
+            text = ""
+        }
+    }
+}
+
+private final class ListXML: NSObject, XMLParserDelegate {
+    private var entries: [RepoListEntry] = []
+    private var kind = "file"
+    private var entryName = ""
+    private var size: Int64?
+    private var revision = ""
+    private var author = ""
+    private var date = ""
+    private var text = ""
+
+    func parse(_ xml: String) -> [RepoListEntry] {
+        let parser = XMLParser(data: Data(xml.utf8))
+        parser.delegate = self
+        parser.parse()
+        return entries.sorted { a, b in
+            if a.isDirectory != b.isDirectory { return a.isDirectory }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement name: String,
+        namespaceURI: String?,
+        qualifiedName: String?,
+        attributes: [String: String] = [:]
+    ) {
+        text = ""
+        if name == "entry" {
+            kind = attributes["kind"] ?? "file"
+            entryName = ""
+            size = nil
+            revision = ""
+            author = ""
+            date = ""
+        } else if name == "commit" {
+            revision = attributes["revision"] ?? ""
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text += string
+    }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch name {
+        case "name": entryName = value
+        case "size": size = Int64(value)
+        case "author": author = value
+        case "date": date = value
+        case "entry":
+            if !entryName.isEmpty {
+                entries.append(RepoListEntry(kind: kind, name: entryName, size: size, revision: revision, author: author, date: date))
+            }
+        default: break
+        }
+        text = ""
+    }
+}
+
+private final class BlameXML: NSObject, XMLParserDelegate {
+    private struct RawLine {
+        var number: Int
+        var revision: String
+        var author: String
+        var date: String
+    }
+
+    private var rawLines: [RawLine] = []
+    private var lineNumber = 0
+    private var revision = ""
+    private var author = ""
+    private var date = ""
+    private var text = ""
+
+    func parse(_ xml: String, content: String) -> [BlameLine] {
+        let parser = XMLParser(data: Data(xml.utf8))
+        parser.delegate = self
+        parser.parse()
+        let sourceLines = content
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+        return rawLines.map { raw in
+            let idx = raw.number - 1
+            let lineText = (idx >= 0 && idx < sourceLines.count) ? sourceLines[idx] : ""
+            return BlameLine(
+                lineNumber: raw.number,
+                revision: raw.revision,
+                author: raw.author,
+                date: raw.date,
+                content: lineText
+            )
+        }
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement name: String,
+        namespaceURI: String?,
+        qualifiedName: String?,
+        attributes: [String: String] = [:]
+    ) {
+        text = ""
+        if name == "entry" {
+            lineNumber = Int(attributes["line-number"] ?? "0") ?? 0
+            revision = ""
+            author = ""
+            date = ""
+        } else if name == "commit" {
+            revision = attributes["revision"] ?? ""
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text += string
+    }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch name {
+        case "author": author = value
+        case "date": date = value
+        case "entry":
+            if lineNumber > 0 {
+                rawLines.append(RawLine(number: lineNumber, revision: revision, author: author, date: date))
+            }
+        default: break
+        }
+        text = ""
     }
 }

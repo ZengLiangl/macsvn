@@ -194,5 +194,64 @@ check(defaults.promotedActions.isEmpty, "default no promotion")
 check(!defaults.promotes(.commit), "commit stays in submenu by default")
 check(defaults.asksForPaths(.deleteVersioned), "delete asks paths")
 check(!defaults.asksForPaths(.add) && !defaults.asksForPaths(.revert), "add/revert no picker by default")
+check(defaults.showMenuBarItem, "menu bar resident on by default")
+
+// ---- 新增核心解析器与 Diff 引擎校验 ----
+let diffRes = DiffEngine.compute(left: "a\nb\nc\nd", right: "a\nB\nc\ne\nf")
+check(diffRes.hasChanges, "diff has changes")
+check(diffRes.modifiedCount == 2, "diff modified count")
+check(diffRes.addedCount == 1, "diff added count")
+check(diffRes.deletedCount == 0, "diff deleted count")
+
+let propXML = """
+<properties><target path="/wc">
+<property name="svn:ignore">*.log\nbuild/\n</property>
+<property name="svn:eol-style">LF</property>
+</target></properties>
+"""
+let props = SvnXML.parseProperties(propXML)
+check(props.count == 2 && props[0].name == "svn:ignore" && props[1].value == "LF", "properties xml")
+
+let listXML = """
+<lists><list path="https://svn.example.com/repo">
+<entry kind="file"><name>README.md</name><size>128</size><commit revision="10"><author>alice</author><date>2026-01-01T10:00:00Z</date></commit></entry>
+<entry kind="dir"><name>trunk</name><commit revision="12"><author>bob</author><date>2026-01-02T10:00:00Z</date></commit></entry>
+</list></lists>
+"""
+let listEntries = SvnXML.parseList(listXML)
+check(listEntries.count == 2 && listEntries[0].isDirectory && listEntries[0].name == "trunk", "list dirs first")
+check(listEntries[1].name == "README.md" && listEntries[1].size == 128, "list file size")
+
+let blameXML = """
+<blame><target path="a.txt">
+<entry line-number="1"><commit revision="5"><author>alice</author><date>2026-01-01T00:00:00Z</date></commit></entry>
+<entry line-number="2"><commit revision="8"><author>bob</author><date>2026-01-02T00:00:00Z</date></commit></entry>
+</target></blame>
+"""
+let blameLines = SvnXML.parseBlame(blameXML, content: "first line\nsecond line")
+check(blameLines.count == 2 && blameLines[0].author == "alice" && blameLines[1].content == "second line", "blame parse")
+
+let shelves = SvnXML.parseShelves("wip-ui  2 mins ago\n  1 path modified\nfix-auth  1 hour ago\n")
+check(shelves.count == 2 && shelves[0].name == "wip-ui" && shelves[1].name == "fix-auth", "shelf list parse")
+
+check(StatusLabels.chinese(for: "modified") == "已修改" && StatusLabels.chinese(for: "conflicted") == "有冲突", "chinese status")
+let modFlags = MenuPolicy.flags(paths: ["/wc/mod.txt"], status: wcStatus)
+check(modFlags.rename && modFlags.properties && modFlags.branch && modFlags.shelve && modFlags.createPatch && modFlags.blame, "extended flags on modified")
+let unvFlags = MenuPolicy.flags(paths: ["/wc/new.txt"], status: wcStatus)
+check(unvFlags.ignore && !unvFlags.rename && !unvFlags.blame, "extended flags on unversioned")
+
+// 回归校验：父目录向上汇总的角标绝不能向下传染给干净的兄弟目录
+let rolledStatus = StatusFile(
+    roots: ["/wc"],
+    scanned: ["/wc"],
+    badges: [
+        "/wc": "unversioned",
+        "/wc/doc": "unversioned",
+        "/wc/doc/newdir": "unversioned"
+    ],
+    unversionedPaths: ["/wc/doc/newdir"]
+)
+check(rolledStatus.effectiveBadge(for: "/wc/doc/clean-sibling") == nil, "clean sibling must not inherit parent badge")
+check(rolledStatus.effectiveBadge(for: "/wc/doc/newdir/child.txt") == .unversioned, "child inside unversioned dir inherits unversioned")
 
 print("core checks passed")

@@ -66,7 +66,16 @@ final class StatusMonitor {
                 }
                 let entries = SvnXML.parseStatus(result.stdoutText, cwd: URL(fileURLWithPath: root))
                 let badges = BadgeMap.make(entries: entries, root: root)
-                self.database.replaceStatus(root: root, badges: badges, scanned: true, needsLock: needsLock)
+                let realChangeCount = entries.filter { $0.badge != nil }.count
+                let unversionedPaths = entries.filter { $0.badge == .unversioned }.map(\.path)
+                self.database.replaceStatus(
+                    root: root,
+                    badges: badges,
+                    scanned: true,
+                    needsLock: needsLock,
+                    changeCount: realChangeCount,
+                    unversionedPaths: unversionedPaths
+                )
                 self.onStatus?("已刷新 \(URL(fileURLWithPath: root).lastPathComponent)")
             }
         }

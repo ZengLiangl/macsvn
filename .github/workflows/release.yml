@@ -1,0 +1,201 @@
+name: Release
+run-name: macsvn ${{ github.ref_name }}
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '手动发布版本号（如 v0.3.0，留空则读取 VERSION 文件）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build macOS (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - arm64
+          - x86_64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ inputs.tag }}"
+            if [ -z "$RAW" ]; then
+              RAW="v$(tr -d ' \n' < VERSION)"
+            fi
+          else
+            RAW="${{ github.ref_name }}"
+          fi
+          APP_VERSION="${RAW#v}"
+          printf '%s\n' "$APP_VERSION" > VERSION
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "TAG_NAME=${RAW}" >> "$GITHUB_ENV"
+          echo "Resolved version: ${APP_VERSION} (tag: ${RAW})"
+
+      - name: Run core checks
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          make test
+
+      - name: Import signing certificate (optional)
+        if: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+        shell: bash
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'macsvn-ci-keychain' }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/certificate.p12"
+          echo "$P12_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+      - name: Build Release and DMG
+        shell: bash
+        env:
+          CI: "true"
+          ARCH: ${{ matrix.arch }}
+          MACSVN_SIGN_IDENTITY: ${{ secrets.MACSVN_SIGN_IDENTITY }}
+          MACSVN_NOTARY_PROFILE: ${{ secrets.MACSVN_NOTARY_PROFILE }}
+        run: |
+          set -euo pipefail
+          ./scripts/build-dmg.sh
+          ls -lh dist/
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: macsvn-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v6
+        with:
+          path: artifacts
+
+      - name: Collect release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p upload
+          find artifacts -type f \( -name '*.dmg' -o -name '*.sha256' \) -exec cp {} upload/ \;
+          (cd upload && sha256sum *.dmg > SHA256SUMS.txt)
+          ls -lh upload/
+
+      - name: Generate changelog
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          APP_VERSION="${TAG#v}"
+          PREV_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -vx "$TAG" | head -n 1 || true)"
+
+          if [ -n "$PREV_TAG" ]; then
+            RANGE="${PREV_TAG}..${TAG}"
+          else
+            RANGE="${TAG}"
+          fi
+
+          CAT_FEAT=""
+          CAT_FIX=""
+          CAT_PERF=""
+          CAT_REFACTOR=""
+          CAT_OTHER=""
+
+          HASHES="$(git log "$RANGE" --no-merges --pretty=format:'%H' 2>/dev/null || true)"
+          while IFS= read -r hash || [ -n "${hash:-}" ]; do
+            [ -z "${hash:-}" ] && continue
+            subject="$(git log -1 --pretty=format:'%s' "$hash")"
+            [ -z "$subject" ] && continue
+            entry="- ${subject}"
+            case "$subject" in
+              ✨*|feat*|*feat:*)         CAT_FEAT="${CAT_FEAT}\n${entry}" ;;
+              🐛*|fix*|*fix:*)           CAT_FIX="${CAT_FIX}\n${entry}" ;;
+              ⚡*|perf*|*perf:*)         CAT_PERF="${CAT_PERF}\n${entry}" ;;
+              ♻️*|refactor*|*refactor:*) CAT_REFACTOR="${CAT_REFACTOR}\n${entry}" ;;
+              *)                         CAT_OTHER="${CAT_OTHER}\n${entry}" ;;
+            esac
+          done <<< "$HASHES"
+
+          {
+            echo "## 📦 安装说明"
+            echo ""
+            echo "- **Apple Silicon (M1/M2/M3/M4)**：下载 \`macsvn-${APP_VERSION}-arm64.dmg\`"
+            echo "- **Intel Mac**：下载 \`macsvn-${APP_VERSION}-x86_64.dmg\`"
+            echo "- 打开 DMG 后，右键点击 **\`首次安装点我.command\` → 打开**，会自动完成安装到 \`/Applications\`、解除系统隔离、登记访达扩展并检测 \`svn\`。"
+            echo ""
+            [ -n "$CAT_FEAT" ]     && printf "## ✨ 新功能%b\n\n" "$CAT_FEAT"
+            [ -n "$CAT_FIX" ]      && printf "## 🐛 问题修复%b\n\n" "$CAT_FIX"
+            [ -n "$CAT_PERF" ]     && printf "## ⚡ 性能优化%b\n\n" "$CAT_PERF"
+            [ -n "$CAT_REFACTOR" ] && printf "## ♻️ 重构%b\n\n" "$CAT_REFACTOR"
+            [ -n "$CAT_OTHER" ]    && printf "## 🔧 其他变更%b\n\n" "$CAT_OTHER"
+            if [ -n "$PREV_TAG" ]; then
+              REPO_URL="${{ github.server_url }}/${{ github.repository }}"
+              echo "---"
+              echo "**完整变更**: [${PREV_TAG}...${TAG}](${REPO_URL}/compare/${PREV_TAG}...${TAG})"
+            fi
+          } > changelog.md
+
+          cat changelog.md
+
+      - name: Create Release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: macsvn ${{ github.ref_name }}
+          draft: false
+          make_latest: true
+          body_path: changelog.md
+          files: upload/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Force update Release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_NO_UPDATE_NOTIFIER: "1"
+        run: |
+          set -euo pipefail
+          gh release edit "${{ github.ref_name }}" --notes-file changelog.md

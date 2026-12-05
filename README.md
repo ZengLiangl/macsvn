@@ -1,83 +1,102 @@
 # macsvn
 
-在访达里对 Subversion 工作副本做更新、提交、比较和查看日志。主窗口在扩展没启用时也能做同样的事。
+在访达里对 Subversion 工作副本做更新、提交、比较和查看日志；关闭主窗口后自动在菜单栏常驻，支持拖拽文件夹直接登记工作副本。
 
 需求见《需求文档》，编码顺序见《开发计划》。
 
-## 环境
+## 环境要求
 
 - macOS 13 或更新
-- 本机的 `svn` 可执行文件。图形程序看不到 Homebrew 的 `PATH`，默认按下面的顺序探测：
+- 本机的 `svn` 可执行文件（如 `brew install svn`）。图形程序看不到 Homebrew 的 `PATH`，默认按以下顺序自动探测，也可在「偏好设置」中手动指定：
   - `/opt/homebrew/bin/svn`
   - `/usr/local/bin/svn`
   - `/usr/bin/svn`
 
-## 构建
+## 安装与交付
+
+### 方式一：标准 DMG 安装包（推荐分发方式）
 
 ```bash
-make test
-make
-open build/macsvn.app
+make dmg
 ```
 
-产物在 `build/macsvn.app`，已做 ad-hoc 签名。`build/` 不提交。
+产物输出在 `dist/` 目录：
+- `dist/macsvn-<version>-<arch>.dmg`（内置 `macsvn.app`、`Applications` 快捷方式与 `首次安装点我.command` 一键安装脚本）
+- `dist/macsvn-<version>-<arch>.dmg.sha256`
 
-> **不需要 Apple 开发者证书。** 访达扩展登记不上，和证书无关，实际是两件事：
-> 扩展二进制必须是 `MH_EXECUTE`（入口 `_NSExtensionMain`），且 `app-sandbox` entitlement 真的写进了签名
-> —— 若用 `-Xlinker -bundle` 编成 `MH_BUNDLE`，`codesign` 会静默丢弃 entitlements，`pkd` 随即以
-> `plug-ins must be sandboxed` 拒绝登记，`pluginkit` 里永远查不到；
-> 以及宿主 App 先被 LaunchServices 登记。`make` 与 `install.sh` 已包含这两步，构建末尾还会自检。
-> 证书只在分发给别人时有用，本机自用 ad-hoc 足够。
+使用方式：
+1. 双击打开 DMG：
+   - **推荐（免敲命令）**：右键点击 **`首次安装点我.command` → 打开**，脚本会自动完成复制到 `/Applications`、解除系统隔离（`xattr -cr`）、登记访达扩展、检测/提示安装 `svn` 并启动应用。
+   - **手动方式**：将 `macsvn.app` 拖入 **Applications** 后打开。
+2. 启动 **macsvn**，如果访达扩展尚未勾选，主窗口顶部会自动显示引导条，点击按钮即可前往系统设置并重启访达。
+3. 将任意 SVN 工作副本文件夹**直接拖入主窗口**（或点击「登记…」/「检出…」）即可开始使用。
+4. 关闭主窗口后程序会在顶部菜单栏常驻；可在「偏好设置（`⌘,`）→ 通用」中开启**开机时在菜单栏后台启动**。
 
-## 安装
+> 如需签名并公证后再对外分发，设置环境变量即可：
+> ```bash
+> export MACSVN_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+> export MACSVN_NOTARY_PROFILE="your-notarytool-profile"
+> make dmg
+> ```
+> 本机自用不需要 Apple 开发者证书，未设置证书时会自动使用 ad-hoc 签名，访达扩展同样可以正常登记。
+
+> **GitHub Actions 自动发版**：已配置 [`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签后会自动运行单测、构建 Apple Silicon (`arm64`) 与 Intel (`x86_64`) 双版本 DMG，并生成分类变更日志与 GitHub Release：
+> ```bash
+> git tag v0.3.0
+> git push origin v0.3.0
+> ```
+> 如需在 CI 中启用 Developer ID 正式签名，可在仓库 Secrets 配置 `MACOS_CERTIFICATE_P12`、`MACOS_CERTIFICATE_PASSWORD` 与 `MACSVN_SIGN_IDENTITY`；未配置时自动使用 ad-hoc 签名。
+
+### 方式二：源码一键安装到本机
 
 ```bash
-./scripts/install.sh
+make install
 ```
 
-脚本会构建、装到 `/Applications/macsvn.app`、签名、登记扩展并自检。
-有开发证书时会自动使用；没有则退回 ad-hoc，同样能登记。
+等同于执行 `./scripts/install.sh`：编译 Release 版本、安装到 `/Applications/macsvn.app`、签名并自动登记访达扩展。
 
-## 启用访达菜单
-
-建议把应用放在 `/Applications/macsvn.app`，不要长期从 `build/` 直接打开，否则系统设置里的扩展和访达加载的不是同一份包。
-
-1. 打开 macsvn，确认 svn 路径能保存。
-2. **先登记一个工作副本**（或检出）。未登记时访达不会出现 macsvn 菜单，这是 Finder Sync 的机制，不是 bug。
-3. 系统设置 → 隐私与安全性 → 扩展 → 点 **「macsvn 扩展」那一行**（副标题「已安装 1 个扩展」），在下一页勾选 **访达 / Finder**，再点「完成」。
-4. **不要**只打开下面的「文件提供程序」开关。那是网盘类能力，和 SVN 右键无关。
-5. 勾选后执行一次 `killall Finder`（或用访达重新启动），再进入已登记的工作副本目录右键。
-6. 工具栏按钮：访达工具栏右键 →「自定义工具栏…」→ 拖入 macsvn。
-
-终端可自检扩展是否已被系统启用（应有 `local.macsvn.FinderSync` 一行）：
+### 卸载
 
 ```bash
-pluginkit -m -v -p com.apple.FinderSync | grep macsvn
+make uninstall
+# 如需同时清除配置、日志与钥匙串记录：
+./scripts/uninstall.sh --purge
 ```
 
-iCloud 云盘、以及 Dropbox / OneDrive 等由 File Provider 接管的目录里，访达不会显示这个菜单。这类目录仍可在主窗口操作。
+## 开发与构建
 
-## 数据
+版本号统一在根目录 [`VERSION`](VERSION) 文件维护，构建与打包时会自动写入主程序和访达扩展的 `Info.plist`。
 
-都在 `~/Library/Application Support/macsvn/`：
+```bash
+make           # Debug 构建 -> build/macsvn.app
+make release   # Release 优化构建 -> build/macsvn.app
+make dmg       # 构建标准 DMG 安装包 -> dist/
+make test      # 运行核心单测
+make verify    # 校验扩展类型、app-sandbox entitlement 与签名
+make clean     # 清理 build/、dist/、.build/
+```
+
+> **访达扩展登记机制说明**：扩展二进制必须链接为 `MH_EXECUTE`（入口 `_NSExtensionMain`），且 `app-sandbox` entitlement 必须写入签名（若用 `-bundle` 编成 `MH_BUNDLE`，`codesign` 会静默丢弃 entitlements，导致 `pkd` 拒绝登记）。`make` 末尾的 `verify` 会自动校验。
+
+## 启用访达右键菜单
+
+1. 确保应用位于 `/Applications/macsvn.app`（如从其他位置打开，主窗口顶部提供一键「移至应用程序」）。
+2. 在主窗口**登记至少一个工作副本**（或检出）。未登记时访达不会显示 macsvn 菜单。
+3. 前往 **系统设置 → 隐私与安全性 → 扩展 → macsvn 扩展**，勾选 **访达 / Finder**（不要只开「文件提供程序」）。
+4. 在主窗口顶部横幅、菜单栏或「偏好设置 → 扩展与诊断」中点击 **重启访达**。
+5. 工具栏按钮：访达工具栏右键 →「自定义工具栏…」→ 拖入 `macsvn`。
+
+iCloud 云盘及 Dropbox / OneDrive 等由 File Provider 接管的目录不会显示 Finder Sync 菜单，这类目录仍可在主窗口操作。
+
+## 数据与日志
+
+数据统一存放在 `~/Library/Application Support/macsvn/`：
 
 | 文件 | 内容 |
 |---|---|
-| `settings.json` | svn 路径、菜单选项、提交说明历史 |
+| `settings.json` | svn 路径、菜单选项、外部比较工具、提交说明历史 |
 | `working-copies.json` | 已登记的工作副本 |
-| `status.json` | 角标 |
-| `macsvn.log` | 命令和退出码，没有密码 |
+| `status.json` | 角标与本地改动状态 |
+| `macsvn.log` | 命令、退出码与扩展日志（不含密码） |
 
-密码在钥匙串，服务名 `local.macsvn`。
-
-## 这一版有什么
-
-登记、检出、角标、更新、更新到指定版本、增加、撤销增加、恢复、删除、与 BASE 比较、比较两项、信息、检视修改、日志、清理、刷新图标、复制 URL。
-
-还没有：改名、复制/移动、忽略、属性、锁定、切换、分支、合并、搁置、版本库浏览器。
-
-## 限制
-
-- 角标只反映本地 `svn status`，不显示「服务器上有更新」。
-- 访达扩展按系统要求开启了沙盒，因此它只负责菜单与角标；真正执行 `svn` 的是主程序。
-- 拷到另一台 Mac 之前建议换 Developer ID 签名并公证（自己用 ad-hoc 也仍可登记）。
+密码保存在系统钥匙串，服务名 `local.macsvn`。开机自启配置位于 `~/Library/LaunchAgents/local.macsvn.plist`。

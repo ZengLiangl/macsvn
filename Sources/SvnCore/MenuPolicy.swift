@@ -51,6 +51,24 @@ public enum MenuPolicy {
         applyClipboard(&flags, paths: paths, clipboard: clipboard)
         // 状态还没扫完，不知道 needs-lock；先允许对单个版本控制文件尝试加锁
         flags.lock = paths.count == 1
+        flags.rename = paths.count == 1
+        flags.mkdir = paths.count == 1
+        flags.resolve = true
+        flags.ignore = true
+        flags.properties = paths.count == 1
+        flags.switchURL = paths.count == 1
+        flags.branch = paths.count == 1
+        flags.merge = paths.count == 1
+        flags.mergeinfo = paths.count == 1
+        flags.relocate = true
+        flags.repoBrowser = true
+        flags.exportWC = true
+        flags.shelve = true
+        flags.manageShelves = true
+        flags.createPatch = true
+        flags.applyPatch = true
+        flags.blame = paths.count == 1
+        flags.upgradeWC = true
         return flags
     }
 
@@ -108,6 +126,26 @@ public enum MenuPolicy {
         let locked = badges.contains(.locked)
         flags.unlock = locked
         flags.lock = !locked && paths.contains { status.requiresLock($0) }
+
+        // 扩展操作
+        flags.rename = paths.count == 1 && !allUnversioned
+        flags.mkdir = paths.count == 1 && !allUnversioned
+        flags.resolve = badges.contains(.conflict)
+        flags.ignore = badges.contains(.unversioned)
+        flags.properties = paths.count == 1 && !allUnversioned
+        flags.switchURL = paths.count == 1 && !allUnversioned
+        flags.branch = paths.count == 1 && !allUnversioned
+        flags.merge = paths.count == 1 && !allUnversioned
+        flags.mergeinfo = paths.count == 1 && !allUnversioned
+        flags.relocate = !allUnversioned
+        flags.repoBrowser = !allUnversioned
+        flags.exportWC = !allUnversioned
+        flags.shelve = flags.commit
+        flags.manageShelves = true
+        flags.createPatch = flags.commit
+        flags.applyPatch = true
+        flags.blame = paths.count == 1 && !allUnversioned
+        flags.upgradeWC = true
 
         applyClipboard(&flags, paths: paths, clipboard: clipboard)
         return flags
