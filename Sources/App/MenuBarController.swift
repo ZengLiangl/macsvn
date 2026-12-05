@@ -43,8 +43,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let status = ExtensionDiagnostics.check(database: database)
 
         let summaryTitle = copies.isEmpty
-            ? "macsvn · 尚未登记工作副本"
-            : "macsvn · \(copies.count) 个工作副本"
+            ? "macsvn v\(AppVersionInfo.shortVersion) · 尚未登记工作副本"
+            : "macsvn v\(AppVersionInfo.shortVersion) · \(copies.count) 个工作副本"
         let header = NSMenuItem(title: summaryTitle, action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
@@ -108,6 +108,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         prefs.target = self
         menu.addItem(prefs)
 
+        let update = NSMenuItem(title: "检查更新…", action: #selector(checkUpdatesAction), keyEquivalent: "")
+        update.target = self
+        menu.addItem(update)
+
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出 macsvn", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
@@ -150,5 +154,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func openPreferencesAction() {
         (NSApp.delegate as? AppDelegate)?.openPreferences()
+    }
+
+    @objc private func checkUpdatesAction() {
+        (NSApp.delegate as? AppDelegate)?.checkForUpdates()
     }
 }

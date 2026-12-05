@@ -218,6 +218,8 @@ public struct AppSettings: Codable, Equatable {
     public var showMenuBarItem: Bool
     /// 是否为无改动的已版本化项目显示绿色 ✓ 角标（默认关闭，仅改动项显示角标更清爽）。
     public var showNormalBadge: Bool
+    /// 启动时是否自动检查 GitHub 新版本。
+    public var autoCheckUpdates: Bool
 
     public static var detected: AppSettings {
         AppSettings(
@@ -229,7 +231,8 @@ public struct AppSettings: Codable, Equatable {
             confirmCommands: ["deleteVersioned"],
             hideProgressOnSuccess: true,
             showMenuBarItem: true,
-            showNormalBadge: false
+            showNormalBadge: false,
+            autoCheckUpdates: true
         )
     }
 
@@ -243,7 +246,7 @@ public struct AppSettings: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case svnPath, promotedActions, toolbarUsesSelection, externalDiffTool
-        case commitMessageHistory, confirmCommands, hideProgressOnSuccess, showMenuBarItem, showNormalBadge
+        case commitMessageHistory, confirmCommands, hideProgressOnSuccess, showMenuBarItem, showNormalBadge, autoCheckUpdates
         case promoteCommitAndUpdate
     }
 
@@ -256,7 +259,8 @@ public struct AppSettings: Codable, Equatable {
         confirmCommands: [String],
         hideProgressOnSuccess: Bool = true,
         showMenuBarItem: Bool = true,
-        showNormalBadge: Bool = false
+        showNormalBadge: Bool = false,
+        autoCheckUpdates: Bool = true
     ) {
         self.svnPath = svnPath
         self.promotedActions = promotedActions
@@ -267,6 +271,7 @@ public struct AppSettings: Codable, Equatable {
         self.hideProgressOnSuccess = hideProgressOnSuccess
         self.showMenuBarItem = showMenuBarItem
         self.showNormalBadge = showNormalBadge
+        self.autoCheckUpdates = autoCheckUpdates
     }
 
     public init(from decoder: Decoder) throws {
@@ -280,6 +285,7 @@ public struct AppSettings: Codable, Equatable {
         hideProgressOnSuccess = try c.decodeIfPresent(Bool.self, forKey: .hideProgressOnSuccess) ?? fallback.hideProgressOnSuccess
         showMenuBarItem = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarItem) ?? fallback.showMenuBarItem
         showNormalBadge = try c.decodeIfPresent(Bool.self, forKey: .showNormalBadge) ?? fallback.showNormalBadge
+        autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? fallback.autoCheckUpdates
         if let promoted = try c.decodeIfPresent([String].self, forKey: .promotedActions) {
             promotedActions = promoted
         } else {
@@ -300,6 +306,7 @@ public struct AppSettings: Codable, Equatable {
         try c.encode(hideProgressOnSuccess, forKey: .hideProgressOnSuccess)
         try c.encode(showMenuBarItem, forKey: .showMenuBarItem)
         try c.encode(showNormalBadge, forKey: .showNormalBadge)
+        try c.encode(autoCheckUpdates, forKey: .autoCheckUpdates)
     }
 
     public static func detectSvn() -> String {
@@ -523,6 +530,30 @@ public struct ClipboardState: Codable, Equatable {
         self.paths = paths
         self.isMove = isMove
         self.compareBase = compareBase
+    }
+}
+
+public enum VersionCompare {
+    /// 语义化版本号比较，支持可选前缀 v（如 "v0.3.1" > "0.3.0"、"0.10.0" > "0.9.0"）。
+    public static func isNewer(_ remote: String, than current: String) -> Bool {
+        let r = parse(remote)
+        let c = parse(current)
+        let count = max(r.count, c.count)
+        for i in 0..<count {
+            let rv = i < r.count ? r[i] : 0
+            let cv = i < c.count ? c[i] : 0
+            if rv != cv { return rv > cv }
+        }
+        return false
+    }
+
+    private static func parse(_ raw: String) -> [Int] {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "^v", with: "", options: .regularExpression)
+            .split(separator: "-").first.map(String.init) ?? ""
+        return cleaned.split(separator: ".").map { Int($0) ?? 0 }
     }
 }
 

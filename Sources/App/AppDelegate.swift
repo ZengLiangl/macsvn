@@ -27,6 +27,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showMainWindow()
         }
         main.refreshEnvironmentBanner()
+
+        if database.loadSettings().autoCheckUpdates {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                UpdateManager.shared.checkForUpdates(manual: false)
+            }
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -102,6 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func revealLogFile() {
         ExtensionDiagnostics.revealLogFile()
+    }
+
+    @objc func checkForUpdates() {
+        UpdateManager.shared.checkForUpdates(manual: true)
     }
 
     func refreshEnvironmentStatus() {

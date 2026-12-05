@@ -254,4 +254,11 @@ let rolledStatus = StatusFile(
 check(rolledStatus.effectiveBadge(for: "/wc/doc/clean-sibling") == nil, "clean sibling must not inherit parent badge")
 check(rolledStatus.effectiveBadge(for: "/wc/doc/newdir/child.txt") == .unversioned, "child inside unversioned dir inherits unversioned")
 
+// 语义版本号比较校验
+check(VersionCompare.isNewer("v0.3.1", than: "0.3.0"), "patch bump")
+check(VersionCompare.isNewer("0.10.0", than: "0.9.9"), "numeric minor bump")
+check(VersionCompare.isNewer("1.0.0", than: "0.9.9"), "major bump")
+check(!VersionCompare.isNewer("v0.3.0", than: "0.3.0"), "same version")
+check(!VersionCompare.isNewer("0.2.9", than: "0.3.0"), "older version")
+
 print("core checks passed")

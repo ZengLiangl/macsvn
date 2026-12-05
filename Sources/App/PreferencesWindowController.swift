@@ -36,6 +36,10 @@ final class PreferencesWindowController: NSWindowController {
     private let wcDiagLabel = NSTextField(labelWithString: "")
     private let moveToAppsButton = NSButton(title: "移至「应用程序」", target: nil, action: nil)
 
+    // 关于与更新
+    private let autoUpdateBox = NSButton(checkboxWithTitle: "启动时自动检查新版本", target: nil, action: nil)
+    private let updateStatusLabel = NSTextField(labelWithString: "")
+
     init(database: AppDatabase, onChanged: @escaping () -> Void) {
         self.database = database
         self.onChanged = onChanged
@@ -67,6 +71,11 @@ final class PreferencesWindowController: NSWindowController {
         diagItem.view = buildDiagnosticsTab()
         tabs.addTabViewItem(diagItem)
 
+        let aboutItem = NSTabViewItem(identifier: "about")
+        aboutItem.label = "关于与更新"
+        aboutItem.view = buildAboutTab()
+        tabs.addTabViewItem(aboutItem)
+
         let container = NSView()
         container.addSubview(tabs)
         window.contentView = container
@@ -93,6 +102,7 @@ final class PreferencesWindowController: NSWindowController {
         hideProgressBox.state = settings.hideProgressOnSuccess ? .on : .off
         toolbarSelectionBox.state = settings.toolbarUsesSelection ? .on : .off
         showNormalBadgeBox.state = settings.showNormalBadge ? .on : .off
+        autoUpdateBox.state = settings.autoCheckUpdates ? .on : .off
 
         for (action, box) in promoteItems {
             box.state = settings.promotes(action) ? .on : .off
@@ -300,6 +310,69 @@ final class PreferencesWindowController: NSWindowController {
         return wrapper
     }
 
+    private func buildAboutTab() -> NSView {
+        let iconView = NSImageView()
+        iconView.image = NSApp.applicationIconImage
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: 56).isActive = true
+
+        let nameLabel = NSTextField(labelWithString: "macsvn")
+        nameLabel.font = NSFont.boldSystemFont(ofSize: 18)
+        let versionLabel = NSTextField(labelWithString: "版本：\(AppVersionInfo.fullDisplay)")
+        versionLabel.font = NSFont.systemFont(ofSize: 13)
+        let archLabel = NSTextField(labelWithString: "架构：\(AppVersionInfo.archDisplayName)")
+        archLabel.font = NSFont.systemFont(ofSize: 12)
+        archLabel.textColor = .secondaryLabelColor
+
+        let infoStack = NSStackView(views: [nameLabel, versionLabel, archLabel])
+        infoStack.orientation = .vertical
+        infoStack.alignment = .leading
+        infoStack.spacing = 3
+
+        let headerRow = NSStackView(views: [iconView, infoStack])
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 14
+
+        autoUpdateBox.target = self
+        autoUpdateBox.action = #selector(saveSettings)
+
+        let checkBtn = NSButton(title: "立即检查更新…", target: self, action: #selector(checkUpdatesNow))
+        checkBtn.bezelStyle = .rounded
+        let repoBtn = NSButton(title: "访问 GitHub 仓库", target: self, action: #selector(openGitHubRepo))
+        let btnRow = NSStackView(views: [checkBtn, repoBtn])
+        btnRow.orientation = .horizontal
+        btnRow.spacing = 8
+
+        updateStatusLabel.font = NSFont.systemFont(ofSize: 12)
+        updateStatusLabel.textColor = .secondaryLabelColor
+        updateStatusLabel.stringValue = "更新源：github.com/\(AppVersionInfo.githubRepo)"
+
+        let stack = NSStackView(views: [
+            headerRow,
+            spacer(10),
+            sectionHeader("软件更新"),
+            autoUpdateBox,
+            btnRow,
+            updateStatusLabel
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 16, right: 18)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let wrapper = NSView()
+        wrapper.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: wrapper.topAnchor)
+        ])
+        return wrapper
+    }
+
     private func sectionHeader(_ title: String) -> NSTextField {
         let label = NSTextField(labelWithString: title)
         label.font = NSFont.boldSystemFont(ofSize: 13)
@@ -382,6 +455,7 @@ final class PreferencesWindowController: NSWindowController {
         settings.showMenuBarItem = showMenuBarBox.state == .on
         settings.toolbarUsesSelection = toolbarSelectionBox.state == .on
         settings.showNormalBadge = showNormalBadgeBox.state == .on
+        settings.autoCheckUpdates = autoUpdateBox.state == .on
         settings.externalDiffTool = diffToolField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         database.saveSettings(settings)
         updateSvnStateLabel()
@@ -420,5 +494,17 @@ final class PreferencesWindowController: NSWindowController {
 
     @objc private func revealLog() {
         ExtensionDiagnostics.revealLogFile()
+    }
+
+    @objc private func checkUpdatesNow() {
+        UpdateManager.shared.checkForUpdates(manual: true) { [weak self] text in
+            self?.updateStatusLabel.stringValue = text
+        }
+    }
+
+    @objc private func openGitHubRepo() {
+        if let url = URL(string: AppVersionInfo.repoURL) {
+            NSWorkspace.shared.open(url)
+        }
     }
 }

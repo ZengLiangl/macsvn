@@ -8,6 +8,9 @@ enum MainMenuBuilder {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "macsvn")
         appMenu.addItem(withTitle: "关于 macsvn", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let checkUpdate = NSMenuItem(title: "检查更新…", action: #selector(AppDelegate.checkForUpdates), keyEquivalent: "")
+        checkUpdate.target = target
+        appMenu.addItem(checkUpdate)
         appMenu.addItem(.separator())
 
         let prefs = NSMenuItem(title: "偏好设置…", action: #selector(AppDelegate.openPreferences), keyEquivalent: ",")

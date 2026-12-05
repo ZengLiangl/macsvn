@@ -95,7 +95,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             backing: .buffered,
             defer: false
         )
-        window.title = "macsvn"
+        window.title = "macsvn v\(AppVersionInfo.shortVersion)"
         window.minSize = NSSize(width: 680, height: 400)
         super.init(window: window)
 
