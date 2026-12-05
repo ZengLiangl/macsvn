@@ -58,14 +58,18 @@ jobs:
           make test
 
       - name: Import signing certificate (optional)
-        if: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
         shell: bash
         env:
           P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'macsvn-ci-keychain' }}
+          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
         run: |
           set -euo pipefail
+          if [[ -z "$P12_BASE64" || -z "$P12_PASSWORD" ]]; then
+            echo "未配置 MACOS_CERTIFICATE_P12，跳过证书导入（将使用 ad-hoc 签名）。"
+            exit 0
+          fi
+          KEYCHAIN_PASSWORD="${KEYCHAIN_PASSWORD:-macsvn-ci-keychain}"
           KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
           CERT_PATH="$RUNNER_TEMP/certificate.p12"
           echo "$P12_BASE64" | base64 --decode > "$CERT_PATH"
