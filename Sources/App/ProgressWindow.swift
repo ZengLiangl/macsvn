@@ -103,11 +103,23 @@ final class ProgressWindow: NSWindowController, NSWindowDelegate {
 }
 
 enum Dialog {
-    /// 从访达菜单触发时应用在后台，先把窗口提到最前再模态，否则用户看不到任何反馈。
+    /// 从访达菜单触发时应用在后台，先激活应用并把弹窗居中在当前窗口或主屏幕，再运行模态。
+    /// 注意：不能在 runModal() 之前调用 orderFrontRegardless()，否则 NSAlert 会在未完成
+    /// 自动居中布局前就把窗口显示在屏幕最左侧 (x=0)。
     static func bringToFront(_ alert: NSAlert) {
-        alert.window.level = .modalPanel
-        alert.window.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
+        alert.layout()
+        let win = alert.window
+        win.level = .modalPanel
+        if let parent = NSApp.keyWindow ?? NSApp.mainWindow, parent.isVisible {
+            let pf = parent.frame
+            let wf = win.frame
+            let x = pf.midX - wf.width / 2
+            let y = pf.midY - wf.height / 2 + 24
+            win.setFrameOrigin(NSPoint(x: x, y: y))
+        } else {
+            win.center()
+        }
     }
 
     @discardableResult
