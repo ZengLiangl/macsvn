@@ -10,6 +10,7 @@ final class PreferencesWindowController: NSWindowController {
     private let diffToolField = NSTextField()
     private let launchAtLoginBox = NSButton(checkboxWithTitle: "开机时在后台启动", target: nil, action: nil)
     private let showMenuBarBox = NSButton(checkboxWithTitle: "在顶部菜单栏常驻图标", target: nil, action: nil)
+    private let hideDockBox = NSButton(checkboxWithTitle: "关闭窗口后隐藏程序坞（Dock）图标", target: nil, action: nil)
     private let hideProgressBox = NSButton(checkboxWithTitle: "命令成功时不弹执行窗口（失败才弹）", target: nil, action: nil)
 
     // 访达菜单
@@ -28,6 +29,7 @@ final class PreferencesWindowController: NSWindowController {
     ]
     private let toolbarSelectionBox = NSButton(checkboxWithTitle: "访达工具栏按钮作用于当前选中项（取消则作用于当前目录）", target: nil, action: nil)
     private let showNormalBadgeBox = NSButton(checkboxWithTitle: "为无改动的已版本化项目显示绿色 ✓ 角标", target: nil, action: nil)
+    private let showAdvancedMenuBox = NSButton(checkboxWithTitle: "在访达右键菜单中显示高级操作（分支、合并、属性、搁置、补丁等）", target: nil, action: nil)
 
     // 访达扩展与诊断
     private let appLocationLabel = NSTextField(labelWithString: "")
@@ -45,7 +47,7 @@ final class PreferencesWindowController: NSWindowController {
         self.onChanged = onChanged
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 390),
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 420),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -99,9 +101,11 @@ final class PreferencesWindowController: NSWindowController {
         diffToolField.stringValue = settings.externalDiffTool
         launchAtLoginBox.state = LaunchAtLogin.isEnabled ? .on : .off
         showMenuBarBox.state = settings.showMenuBarItem ? .on : .off
+        hideDockBox.state = settings.hideDockWhenNoWindows ? .on : .off
         hideProgressBox.state = settings.hideProgressOnSuccess ? .on : .off
         toolbarSelectionBox.state = settings.toolbarUsesSelection ? .on : .off
         showNormalBadgeBox.state = settings.showNormalBadge ? .on : .off
+        showAdvancedMenuBox.state = settings.showAdvancedMenuActions ? .on : .off
         autoUpdateBox.state = settings.autoCheckUpdates ? .on : .off
 
         for (action, box) in promoteItems {
@@ -162,6 +166,8 @@ final class PreferencesWindowController: NSWindowController {
         launchAtLoginBox.action = #selector(toggleLaunchAtLogin)
         showMenuBarBox.target = self
         showMenuBarBox.action = #selector(saveSettings)
+        hideDockBox.target = self
+        hideDockBox.action = #selector(saveSettings)
         hideProgressBox.target = self
         hideProgressBox.action = #selector(saveSettings)
 
@@ -175,6 +181,7 @@ final class PreferencesWindowController: NSWindowController {
             spacer(8),
             sectionHeader("行为"),
             showMenuBarBox,
+            hideDockBox,
             launchAtLoginBox,
             hideProgressBox
         ])
@@ -209,6 +216,8 @@ final class PreferencesWindowController: NSWindowController {
         toolbarSelectionBox.action = #selector(saveSettings)
         showNormalBadgeBox.target = self
         showNormalBadgeBox.action = #selector(saveSettings)
+        showAdvancedMenuBox.target = self
+        showAdvancedMenuBox.action = #selector(saveSettings)
 
         let promoteRow = NSStackView(views: promoteItems.map(\.1))
         promoteRow.orientation = .horizontal
@@ -233,6 +242,7 @@ final class PreferencesWindowController: NSWindowController {
             sectionHeader("访达工具栏与角标"),
             toolbarSelectionBox,
             showNormalBadgeBox,
+            showAdvancedMenuBox,
             spacer(8),
             note
         ])
@@ -453,8 +463,10 @@ final class PreferencesWindowController: NSWindowController {
         settings.confirmCommands = pathPickItems.filter { $0.1.state == .on }.map { $0.0.rawValue }
         settings.hideProgressOnSuccess = hideProgressBox.state == .on
         settings.showMenuBarItem = showMenuBarBox.state == .on
+        settings.hideDockWhenNoWindows = hideDockBox.state == .on
         settings.toolbarUsesSelection = toolbarSelectionBox.state == .on
         settings.showNormalBadge = showNormalBadgeBox.state == .on
+        settings.showAdvancedMenuActions = showAdvancedMenuBox.state == .on
         settings.autoCheckUpdates = autoUpdateBox.state == .on
         settings.externalDiffTool = diffToolField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         database.saveSettings(settings)

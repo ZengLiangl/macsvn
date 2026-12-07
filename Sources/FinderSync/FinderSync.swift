@@ -173,25 +173,30 @@ final class FinderSyncController: FIFinderSync {
 
         let sub = NSMenu()
         sub.autoenablesItems = false
+        let showAdvanced = settings.showAdvancedMenuActions
 
         // 1. 核心同步操作
         add(sub, "提交…", .commit, flags.commit, paths)
         add(sub, "更新", .update, flags.update, paths)
-        add(sub, "更新至指定版本…", .updateToRevision, flags.updateToRevision, paths)
+        if showAdvanced {
+            add(sub, "更新至指定版本…", .updateToRevision, flags.updateToRevision, paths)
+        }
         sub.addItem(.separator())
 
         // 2. 文件与目录变更
         add(sub, "增加…", .add, flags.add, paths)
         add(sub, "撤销增加", .undoAdd, flags.undoAdd, paths)
-        add(sub, "改名…", .rename, flags.rename, paths)
-        add(sub, "创建目录…", .mkdir, flags.mkdir, paths)
+        if showAdvanced {
+            add(sub, "改名…", .rename, flags.rename, paths)
+            add(sub, "创建目录…", .mkdir, flags.mkdir, paths)
 
-        let copyMove = NSMenu()
-        copyMove.autoenablesItems = false
-        add(copyMove, "复制到剪贴板", .copy, flags.copy, paths)
-        add(copyMove, "剪切到剪贴板", .move, flags.move, paths)
-        add(copyMove, "粘贴到此目录", .paste, flags.paste, paths)
-        addSubmenu(sub, "复制/移动", copyMove)
+            let copyMove = NSMenu()
+            copyMove.autoenablesItems = false
+            add(copyMove, "复制到剪贴板", .copy, flags.copy, paths)
+            add(copyMove, "剪切到剪贴板", .move, flags.move, paths)
+            add(copyMove, "粘贴到此目录", .paste, flags.paste, paths)
+            addSubmenu(sub, "复制/移动", copyMove)
+        }
 
         let deletion = NSMenu()
         deletion.autoenablesItems = false
@@ -212,65 +217,73 @@ final class FinderSyncController: FIFinderSync {
         }
         sub.addItem(.separator())
 
-        // 3. 比较、日志、追溯与信息
+        // 3. 比较、日志与信息
         if let cmp = compareItem(flags: flags, paths: paths) { sub.addItem(cmp) }
         add(sub, "检视修改", .changes, flags.changes, paths)
         add(sub, "显示日志…", .log, flags.log, paths)
-        add(sub, "追溯 (Blame)…", .blame, flags.blame, paths)
-        add(sub, "显示信息", .info, flags.info, paths)
+        if showAdvanced {
+            add(sub, "追溯 (Blame)…", .blame, flags.blame, paths)
+            add(sub, "显示信息", .info, flags.info, paths)
+        }
         add(sub, "复制 URL", .copyURL, flags.copyURL, paths)
         sub.addItem(.separator())
 
-        // 4. 属性、忽略与锁定
-        add(sub, "属性…", .properties, flags.properties, paths)
+        if showAdvanced {
+            // 4. 属性、忽略与锁定
+            add(sub, "属性…", .properties, flags.properties, paths)
 
-        let ignoreMenu = NSMenu()
-        ignoreMenu.autoenablesItems = false
-        add(ignoreMenu, "忽略该文件名", .ignoreName, flags.ignore, paths)
-        add(ignoreMenu, "忽略同类扩展名", .ignoreExt, flags.ignore, paths)
-        add(ignoreMenu, "编辑目录忽略规则…", .editIgnore, true, paths)
-        addSubmenu(sub, "忽略", ignoreMenu)
+            let ignoreMenu = NSMenu()
+            ignoreMenu.autoenablesItems = false
+            add(ignoreMenu, "忽略该文件名", .ignoreName, flags.ignore, paths)
+            add(ignoreMenu, "忽略同类扩展名", .ignoreExt, flags.ignore, paths)
+            add(ignoreMenu, "编辑目录忽略规则…", .editIgnore, true, paths)
+            addSubmenu(sub, "忽略", ignoreMenu)
 
-        let lockMenu = NSMenu()
-        lockMenu.autoenablesItems = false
-        add(lockMenu, "加锁…", .lock, flags.lock, paths)
-        add(lockMenu, "解锁", .unlock, flags.unlock, paths)
-        addSubmenu(sub, "锁定", lockMenu)
-        sub.addItem(.separator())
+            let lockMenu = NSMenu()
+            lockMenu.autoenablesItems = false
+            add(lockMenu, "加锁…", .lock, flags.lock, paths)
+            add(lockMenu, "解锁", .unlock, flags.unlock, paths)
+            addSubmenu(sub, "锁定", lockMenu)
+            sub.addItem(.separator())
 
-        // 5. 分支、切换、合并与重定位
-        add(sub, "切换…", .switchURL, flags.switchURL, paths)
-        add(sub, "创建分支 / 标签…", .branch, flags.branch, paths)
-        add(sub, "合并…", .merge, flags.merge, paths)
-        add(sub, "合并信息…", .mergeinfo, flags.mergeinfo, paths)
-        add(sub, "重定位…", .relocate, flags.relocate, paths)
-        sub.addItem(.separator())
+            // 5. 分支、切换、合并与重定位
+            add(sub, "切换…", .switchURL, flags.switchURL, paths)
+            add(sub, "创建分支 / 标签…", .branch, flags.branch, paths)
+            add(sub, "合并…", .merge, flags.merge, paths)
+            add(sub, "合并信息…", .mergeinfo, flags.mergeinfo, paths)
+            add(sub, "重定位…", .relocate, flags.relocate, paths)
+            sub.addItem(.separator())
 
-        // 6. 搁置项、补丁、版本库浏览与其它
-        let shelfMenu = NSMenu()
-        shelfMenu.autoenablesItems = false
-        add(shelfMenu, "搁置当前修改…", .shelve, flags.shelve, paths)
-        add(shelfMenu, "管理搁置项…", .manageShelves, flags.manageShelves, paths)
-        addSubmenu(sub, "搁置项", shelfMenu)
+            // 6. 搁置项、补丁与版本库浏览
+            let shelfMenu = NSMenu()
+            shelfMenu.autoenablesItems = false
+            add(shelfMenu, "搁置当前修改…", .shelve, flags.shelve, paths)
+            add(shelfMenu, "管理搁置项…", .manageShelves, flags.manageShelves, paths)
+            addSubmenu(sub, "搁置项", shelfMenu)
 
-        let patchMenu = NSMenu()
-        patchMenu.autoenablesItems = false
-        add(patchMenu, "创建补丁…", .createPatch, flags.createPatch, paths)
-        add(patchMenu, "应用补丁…", .applyPatch, flags.applyPatch, paths)
-        addSubmenu(sub, "补丁", patchMenu)
+            let patchMenu = NSMenu()
+            patchMenu.autoenablesItems = false
+            add(patchMenu, "创建补丁…", .createPatch, flags.createPatch, paths)
+            add(patchMenu, "应用补丁…", .applyPatch, flags.applyPatch, paths)
+            addSubmenu(sub, "补丁", patchMenu)
 
-        add(sub, "浏览版本库…", .repoBrowser, flags.repoBrowser, paths)
-        add(sub, "导出…", .exportWC, flags.exportWC, paths)
+            add(sub, "浏览版本库…", .repoBrowser, flags.repoBrowser, paths)
+            add(sub, "导出…", .exportWC, flags.exportWC, paths)
+        }
+
+        // 7. 常用维护
         add(sub, "清理…", .cleanup, flags.cleanup, paths)
         add(sub, "刷新图标", .refresh, flags.refresh, paths)
 
-        let otherMenu = NSMenu()
-        otherMenu.autoenablesItems = false
-        add(otherMenu, "导入目录到版本库…", .importDir, true, paths)
-        add(otherMenu, "创建本地版本库…", .createRepo, true, paths)
-        add(otherMenu, "升级工作副本…", .upgradeWC, flags.upgradeWC, paths)
-        add(otherMenu, "打开 macsvn 主窗口", .open, true, [])
-        addSubmenu(sub, "其它", otherMenu)
+        if showAdvanced {
+            let otherMenu = NSMenu()
+            otherMenu.autoenablesItems = false
+            add(otherMenu, "导入目录到版本库…", .importDir, true, paths)
+            add(otherMenu, "创建本地版本库…", .createRepo, true, paths)
+            add(otherMenu, "升级工作副本…", .upgradeWC, flags.upgradeWC, paths)
+            add(otherMenu, "打开 macsvn 主窗口", .open, true, [])
+            addSubmenu(sub, "其它", otherMenu)
+        }
 
         let parent = NSMenuItem(title: "macsvn 版本控制", action: nil, keyEquivalent: "")
         parent.submenu = sub
@@ -341,8 +354,15 @@ final class FinderSyncController: FIFinderSync {
             FinderSyncLog.write("点击失败：URL 编码失败 \(invocation.action.rawValue)")
             return
         }
-        let opened = NSWorkspace.shared.open(updated)
-        FinderSyncLog.write("点击 \(invocation.action.rawValue) 项数=\(invocation.paths.count) shift=\(invocation.shift) 发送=\(opened)")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        NSWorkspace.shared.open(updated, configuration: config) { _, error in
+            if let error {
+                FinderSyncLog.write("点击 \(invocation.action.rawValue) 项数=\(invocation.paths.count) 失败=\(error.localizedDescription)")
+            } else {
+                FinderSyncLog.write("点击 \(invocation.action.rawValue) 项数=\(invocation.paths.count) shift=\(invocation.shift) 发送=true")
+            }
+        }
     }
 
     private func badgeImage(text: String, color: NSColor) -> NSImage {

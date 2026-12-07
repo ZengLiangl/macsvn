@@ -220,6 +220,10 @@ public struct AppSettings: Codable, Equatable {
     public var showNormalBadge: Bool
     /// 启动时是否自动检查 GitHub 新版本。
     public var autoCheckUpdates: Bool
+    /// 是否在访达右键菜单中展示高级操作（分支、合并、属性、搁置、补丁、版本库等），默认关闭保持清爽。
+    public var showAdvancedMenuActions: Bool
+    /// 关闭所有窗口后隐藏 Dock 图标，仅在后台/菜单栏运行（默认开启）。
+    public var hideDockWhenNoWindows: Bool
 
     public static var detected: AppSettings {
         AppSettings(
@@ -232,7 +236,9 @@ public struct AppSettings: Codable, Equatable {
             hideProgressOnSuccess: true,
             showMenuBarItem: true,
             showNormalBadge: false,
-            autoCheckUpdates: true
+            autoCheckUpdates: true,
+            showAdvancedMenuActions: false,
+            hideDockWhenNoWindows: true
         )
     }
 
@@ -246,7 +252,7 @@ public struct AppSettings: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case svnPath, promotedActions, toolbarUsesSelection, externalDiffTool
-        case commitMessageHistory, confirmCommands, hideProgressOnSuccess, showMenuBarItem, showNormalBadge, autoCheckUpdates
+        case commitMessageHistory, confirmCommands, hideProgressOnSuccess, showMenuBarItem, showNormalBadge, autoCheckUpdates, showAdvancedMenuActions, hideDockWhenNoWindows
         case promoteCommitAndUpdate
     }
 
@@ -260,7 +266,9 @@ public struct AppSettings: Codable, Equatable {
         hideProgressOnSuccess: Bool = true,
         showMenuBarItem: Bool = true,
         showNormalBadge: Bool = false,
-        autoCheckUpdates: Bool = true
+        autoCheckUpdates: Bool = true,
+        showAdvancedMenuActions: Bool = false,
+        hideDockWhenNoWindows: Bool = true
     ) {
         self.svnPath = svnPath
         self.promotedActions = promotedActions
@@ -272,6 +280,8 @@ public struct AppSettings: Codable, Equatable {
         self.showMenuBarItem = showMenuBarItem
         self.showNormalBadge = showNormalBadge
         self.autoCheckUpdates = autoCheckUpdates
+        self.showAdvancedMenuActions = showAdvancedMenuActions
+        self.hideDockWhenNoWindows = hideDockWhenNoWindows
     }
 
     public init(from decoder: Decoder) throws {
@@ -286,6 +296,8 @@ public struct AppSettings: Codable, Equatable {
         showMenuBarItem = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarItem) ?? fallback.showMenuBarItem
         showNormalBadge = try c.decodeIfPresent(Bool.self, forKey: .showNormalBadge) ?? fallback.showNormalBadge
         autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? fallback.autoCheckUpdates
+        showAdvancedMenuActions = try c.decodeIfPresent(Bool.self, forKey: .showAdvancedMenuActions) ?? fallback.showAdvancedMenuActions
+        hideDockWhenNoWindows = try c.decodeIfPresent(Bool.self, forKey: .hideDockWhenNoWindows) ?? fallback.hideDockWhenNoWindows
         if let promoted = try c.decodeIfPresent([String].self, forKey: .promotedActions) {
             promotedActions = promoted
         } else {
@@ -307,6 +319,8 @@ public struct AppSettings: Codable, Equatable {
         try c.encode(showMenuBarItem, forKey: .showMenuBarItem)
         try c.encode(showNormalBadge, forKey: .showNormalBadge)
         try c.encode(autoCheckUpdates, forKey: .autoCheckUpdates)
+        try c.encode(showAdvancedMenuActions, forKey: .showAdvancedMenuActions)
+        try c.encode(hideDockWhenNoWindows, forKey: .hideDockWhenNoWindows)
     }
 
     public static func detectSvn() -> String {

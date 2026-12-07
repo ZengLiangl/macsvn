@@ -44,7 +44,7 @@ enum SvnCommands {
     static func delete(_ paths: [String]) -> [String] { ["delete", "--"] + paths }
 
     static func deleteURL(_ url: String, message: String) -> [String] {
-        ["delete", "-m", message, "--", url]
+        ["delete", "-m", message, "--", URLDisplay.encodeForSvn(url)]
     }
 
     static func copy(_ paths: [String], to target: String) -> [String] {
@@ -52,7 +52,7 @@ enum SvnCommands {
     }
 
     static func copyURL(from source: String, to target: String, message: String) -> [String] {
-        ["copy", "--parents", "-m", message, "--", source, target]
+        ["copy", "--parents", "-m", message, "--", URLDisplay.encodeForSvn(source), URLDisplay.encodeForSvn(target)]
     }
 
     static func move(_ paths: [String], to target: String) -> [String] {
@@ -60,7 +60,7 @@ enum SvnCommands {
     }
 
     static func moveURL(from source: String, to target: String, message: String) -> [String] {
-        ["move", "--parents", "-m", message, "--", source, target]
+        ["move", "--parents", "-m", message, "--", URLDisplay.encodeForSvn(source), URLDisplay.encodeForSvn(target)]
     }
 
     static func mkdir(_ path: String) -> [String] {
@@ -68,7 +68,7 @@ enum SvnCommands {
     }
 
     static func mkdirURL(_ urls: [String], message: String) -> [String] {
-        ["mkdir", "--parents", "-m", message, "--"] + urls
+        ["mkdir", "--parents", "-m", message, "--"] + urls.map(URLDisplay.encodeForSvn)
     }
 
     static func lock(_ paths: [String], message: String?) -> [String] {
@@ -127,7 +127,7 @@ enum SvnCommands {
     static func cat(_ target: String, revision: String? = nil) -> [String] {
         var args = ["cat"]
         if let revision, !revision.isEmpty { args.append(contentsOf: ["-r", revision]) }
-        return args + ["--", target]
+        return args + ["--", URLDisplay.encodeForSvn(target)]
     }
 
     static func log(_ path: String, limit: Int = 50, startRevision: String? = nil) -> [String] {
@@ -148,7 +148,7 @@ enum SvnCommands {
     static func switchURL(_ url: String, path: String, revision: String? = nil) -> [String] {
         var args = ["switch"]
         if let revision, !revision.isEmpty { args.append(contentsOf: ["-r", revision]) }
-        return args + ["--", url, path]
+        return args + ["--", URLDisplay.encodeForSvn(url), path]
     }
 
     static func merge(sourceURL: String, targetPath: String, revisionRange: String?, dryRun: Bool) -> [String] {
@@ -161,33 +161,33 @@ enum SvnCommands {
                 args.append(contentsOf: ["-c", range])
             }
         }
-        return args + ["--", sourceURL, targetPath]
+        return args + ["--", URLDisplay.encodeForSvn(sourceURL), targetPath]
     }
 
     static func mergeinfo(sourceURL: String, targetPath: String, showRevs: String) -> [String] {
-        ["mergeinfo", "--show-revs", showRevs, "--", sourceURL, targetPath]
+        ["mergeinfo", "--show-revs", showRevs, "--", URLDisplay.encodeForSvn(sourceURL), targetPath]
     }
 
     static func relocate(from oldURL: String, to newURL: String, path: String) -> [String] {
-        ["relocate", oldURL, newURL, path]
+        ["relocate", URLDisplay.encodeForSvn(oldURL), URLDisplay.encodeForSvn(newURL), path]
     }
 
     // 版本库浏览 / 导出 / 导入
     static func list(_ url: String, revision: String? = nil) -> [String] {
         var args = ["list", "--xml"]
         if let revision, !revision.isEmpty { args.append(contentsOf: ["-r", revision]) }
-        return args + ["--", url]
+        return args + ["--", URLDisplay.encodeForSvn(url)]
     }
 
     static func export(source: String, destination: String, revision: String? = nil, force: Bool = true) -> [String] {
         var args = ["export"]
         if force { args.append("--force") }
         if let revision, !revision.isEmpty { args.append(contentsOf: ["-r", revision]) }
-        return args + ["--", source, destination]
+        return args + ["--", URLDisplay.encodeForSvn(source), destination]
     }
 
     static func importDir(localPath: String, repoURL: String, message: String) -> [String] {
-        ["import", "-m", message, "--", localPath, repoURL]
+        ["import", "-m", message, "--", localPath, URLDisplay.encodeForSvn(repoURL)]
     }
 
     // 搁置项 (SVN 1.10+)
@@ -230,7 +230,7 @@ enum SvnCommands {
         var args = ["checkout"]
         if let revision, !revision.isEmpty { args.append(contentsOf: ["-r", revision]) }
         if let depth, !depth.isEmpty, depth != "infinity" { args.append(contentsOf: ["--depth", depth]) }
-        return args + ["--", url, target]
+        return args + ["--", URLDisplay.encodeForSvn(url), target]
     }
 
     /// 推导与当前 svn 同目录的 svnadmin 可执行文件。

@@ -86,9 +86,17 @@ public enum MenuPolicy {
         flags.cleanup = true
         flags.refresh = true
 
-        // 用 effectiveBadge：未版本化目录里的文件本身没有角标，需继承祖先的
+        // 用 effectiveBadge 获取包含子项汇总的状态（决定提交/增加/恢复等），
+        // 但判断路径「自身是否未版本化」必须看真实的 unversionedPaths，
+        // 不能把父目录向上汇总出来的 ? 角标当成父目录自身未入库。
         let badges = paths.map { status.effectiveBadge(for: $0) }
-        let allUnversioned = badges.allSatisfy { $0 == .unversioned }
+        let selfUnversionedFlags = paths.map { path in
+            status.isInsideUnversioned(path)
+                || (status.unversionedPaths.isEmpty && status.badge(for: path) == .unversioned)
+        }
+        let allUnversioned = selfUnversionedFlags.allSatisfy { $0 }
+        let anySelfUnversioned = selfUnversionedFlags.contains(true)
+        let anyVersioned = selfUnversionedFlags.contains(false)
 
         // 提交：已修改(已替换)、新添加(复制的、新移来)、已删除(已移走、已丢失)
         flags.commit = badges.contains { badge in
@@ -114,9 +122,9 @@ public enum MenuPolicy {
 
         flags.add = badges.contains(.unversioned)
         flags.undoAdd = badges.contains(.added)
-        flags.trashUnversioned = badges.contains(.unversioned)
+        flags.trashUnversioned = anySelfUnversioned
         flags.revert = badges.contains { $0 == .modified || $0 == .added || $0 == .deleted || $0 == .conflict }
-        flags.deleteVersioned = badges.contains { $0 != .unversioned }
+        flags.deleteVersioned = anyVersioned
 
         // 复制 / 移动：受版本控制的项可用
         flags.copy = !allUnversioned

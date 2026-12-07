@@ -70,6 +70,7 @@ final class ProgressWindow: NSWindowController, NSWindowDelegate {
     }
 
     func present(title: String, command: String) {
+        (NSApp.delegate as? AppDelegate)?.ensureDockVisible()
         self.command = command
         window?.title = "\(title) — 正在执行"
         commandField.stringValue = command

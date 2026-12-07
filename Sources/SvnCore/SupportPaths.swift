@@ -65,3 +65,24 @@ public enum PathID {
             || path.contains("com~apple~CloudDocs")
     }
 }
+
+public enum URLDisplay {
+    private static let svnAllowedChars: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-._~:/?#[]@!$&'()*+,;=")
+        return set
+    }()
+
+    /// 将 SVN 返回的百分号编码 URL 反编码为可读中文（用于界面展示、复制 URL 与输入框预填）。
+    public static func decode(_ raw: String) -> String {
+        raw.removingPercentEncoding ?? raw
+    }
+
+    /// 传给 svn 命令行前统一规范编码（先反编码再编码，避免二次编码，同时兼容中文和空格）。
+    public static func encodeForSvn(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("://") else { return trimmed }
+        let decoded = trimmed.removingPercentEncoding ?? trimmed
+        return decoded.addingPercentEncoding(withAllowedCharacters: svnAllowedChars) ?? trimmed
+    }
+}

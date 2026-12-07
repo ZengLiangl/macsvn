@@ -49,10 +49,10 @@ final class CommandCenter: NSObject, NSWindowDelegate {
             showImport(localPath: invocation.paths.first)
         case .repoBrowser:
             if let path = invocation.paths.first, let copy = database?.workingCopy(containing: path) {
-                showRepoBrowser(initialURL: copy.url, cwd: URL(fileURLWithPath: copy.path))
+                showRepoBrowser(initialURL: URLDisplay.decode(copy.url), cwd: URL(fileURLWithPath: copy.path))
             } else if let url = Dialog.ask("浏览版本库", "输入远程或本地版本库 URL：", value: "", placeholder: "https://svn.example.com/repo") {
                 if !url.isEmpty {
-                    showRepoBrowser(initialURL: url, cwd: FileManager.default.homeDirectoryForCurrentUser)
+                    showRepoBrowser(initialURL: URLDisplay.decode(url), cwd: FileManager.default.homeDirectoryForCurrentUser)
                 }
             }
         case .refresh:
@@ -248,9 +248,9 @@ final class CommandCenter: NSObject, NSWindowDelegate {
                 }
                 let text = [
                     "路径: \(paths[0])",
-                    "URL: \(info.url)",
-                    "相对 URL: \(info.relativeURL)",
-                    "版本库根: \(info.repositoryRoot)",
+                    "URL: \(URLDisplay.decode(info.url))",
+                    "相对 URL: \(URLDisplay.decode(info.relativeURL))",
+                    "版本库根: \(URLDisplay.decode(info.repositoryRoot))",
                     "修订版本: r\(info.revision)",
                     "调度: \(info.schedule)",
                     "深度: \(info.depth)",
@@ -374,8 +374,8 @@ final class CommandCenter: NSObject, NSWindowDelegate {
     private func showBranch(path: String, root: URL, copy: WorkingCopy) {
         launch(title: "读取信息", actionArgs: SvnCommands.info([path]), cwd: root, write: false, password: nil, username: nil, trust: false, promptsLeft: 2, quiet: true) { [weak self] res in
             guard let self else { return }
-            let sourceURL = SvnXML.parseInfo(res.stdoutText)?.url ?? copy.url
-            let repoRoot = SvnXML.parseInfo(res.stdoutText)?.repositoryRoot ?? copy.repositoryRoot
+            let sourceURL = URLDisplay.decode(SvnXML.parseInfo(res.stdoutText)?.url ?? copy.url)
+            let repoRoot = URLDisplay.decode(SvnXML.parseInfo(res.stdoutText)?.repositoryRoot ?? copy.repositoryRoot)
             let win = BranchTagWindow(sourceURL: sourceURL, repoRoot: repoRoot) { [weak self] targetURL, message, switchAfter in
                 guard let self else { return }
                 self.launch(title: "创建分支", actionArgs: SvnCommands.copyURL(from: sourceURL, to: targetURL, message: message), cwd: root, write: true, password: nil, username: nil, trust: false, promptsLeft: 2) { res in
@@ -397,7 +397,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
     private func showSwitch(path: String, root: URL, fallbackURL: String) {
         launch(title: "读取信息", actionArgs: SvnCommands.info([path]), cwd: root, write: false, password: nil, username: nil, trust: false, promptsLeft: 2, quiet: true) { [weak self] res in
             guard let self else { return }
-            let currentURL = SvnXML.parseInfo(res.stdoutText)?.url ?? fallbackURL
+            let currentURL = URLDisplay.decode(SvnXML.parseInfo(res.stdoutText)?.url ?? fallbackURL)
             let win = SwitchWindow(currentURL: currentURL) { [weak self] targetURL, revision in
                 guard let self else { return }
                 self.launch(title: "切换", actionArgs: SvnCommands.switchURL(targetURL, path: path, revision: revision.isEmpty ? nil : revision), cwd: root, write: true, password: nil, username: nil, trust: false, promptsLeft: 2) { swRes in
@@ -411,7 +411,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
     }
 
     private func showMerge(targetPath: String, root: URL, defaultURL: String) {
-        let win = MergeWindow(defaultURL: defaultURL) { [weak self] sourceURL, range, dryRun in
+        let win = MergeWindow(defaultURL: URLDisplay.decode(defaultURL)) { [weak self] sourceURL, range, dryRun in
             guard let self else { return }
             self.launch(title: dryRun ? "预演合并" : "合并", actionArgs: SvnCommands.merge(sourceURL: sourceURL, targetPath: targetPath, revisionRange: range, dryRun: dryRun), cwd: root, write: !dryRun, password: nil, username: nil, trust: false, promptsLeft: 2, quiet: dryRun) { res in
                 if dryRun {
@@ -426,7 +426,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
     }
 
     private func showMergeInfo(targetPath: String, root: URL, defaultURL: String) {
-        guard let sourceURL = Dialog.ask("合并信息", "输入要对比的源分支 URL：", value: defaultURL), !sourceURL.isEmpty else { return }
+        guard let sourceURL = Dialog.ask("合并信息", "输入要对比的源分支 URL：", value: URLDisplay.decode(defaultURL)), !sourceURL.isEmpty else { return }
         launch(title: "待合并修订", actionArgs: SvnCommands.mergeinfo(sourceURL: sourceURL, targetPath: targetPath, showRevs: "eligible"), cwd: root, write: false, password: nil, username: nil, trust: false, promptsLeft: 2, quiet: true) { [weak self] eligible in
             guard let self else { return }
             self.launch(title: "已合并修订", actionArgs: SvnCommands.mergeinfo(sourceURL: sourceURL, targetPath: targetPath, showRevs: "merged"), cwd: root, write: false, password: nil, username: nil, trust: false, promptsLeft: 1, quiet: true) { merged in
@@ -446,7 +446,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
     }
 
     private func showRelocate(root: URL, copy: WorkingCopy) {
-        let oldRoot = copy.repositoryRoot.isEmpty ? copy.url : copy.repositoryRoot
+        let oldRoot = URLDisplay.decode(copy.repositoryRoot.isEmpty ? copy.url : copy.repositoryRoot)
         let win = RelocateWindow(oldRootURL: oldRoot) { [weak self] newRoot in
             guard let self else { return }
             self.launch(title: "重定位", actionArgs: SvnCommands.relocate(from: oldRoot, to: newRoot, path: root.path), cwd: root, write: true, password: nil, username: nil, trust: false, promptsLeft: 2) { res in
@@ -891,15 +891,18 @@ final class CommandCenter: NSObject, NSWindowDelegate {
 
     private func copyURL(_ paths: [String]) {
         guard let path = paths.first else { return }
-        let cwd = URL(fileURLWithPath: path)
+        let cwd = isDirectory(path)
+            ? URL(fileURLWithPath: path)
+            : URL(fileURLWithPath: path).deletingLastPathComponent()
         launch(title: "复制 URL", actionArgs: SvnCommands.info([path]), cwd: cwd, write: false, password: nil, username: nil, trust: false, promptsLeft: 2, quiet: true) { [weak self] result in
             guard result.code == 0, let info = SvnXML.parseInfo(result.stdoutText), !info.url.isEmpty else {
                 Dialog.info("复制 URL", result.combinedText)
                 return
             }
+            let readableURL = URLDisplay.decode(info.url)
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(info.url, forType: .string)
-            self?.main?.setStatus("已复制 URL：\(info.url)")
+            NSPasteboard.general.setString(readableURL, forType: .string)
+            self?.main?.setStatus("已复制 URL：\(readableURL)")
         }
     }
 
@@ -1084,6 +1087,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
     }
 
     private func show(_ controller: NSWindowController) {
+        (NSApp.delegate as? AppDelegate)?.ensureDockVisible()
         keep(controller)
         controller.showWindow(nil)
         controller.window?.orderFrontRegardless()

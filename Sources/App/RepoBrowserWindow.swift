@@ -23,7 +23,7 @@ final class RepoBrowserWindow: NSWindowController, NSTableViewDataSource, NSTabl
     private var selectionButtons: [NSButton] = []
 
     init(initialURL: String, handlers: Handlers) {
-        self.currentURL = initialURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        self.currentURL = URLDisplay.decode(initialURL).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.handlers = handlers
 
         let window = NSWindow(
@@ -162,7 +162,7 @@ final class RepoBrowserWindow: NSWindowController, NSTableViewDataSource, NSTabl
     }
 
     private func load(url: String) {
-        let clean = url.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let clean = URLDisplay.decode(url).trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !clean.isEmpty else { return }
         currentURL = clean
         urlField.stringValue = clean
@@ -180,8 +180,9 @@ final class RepoBrowserWindow: NSWindowController, NSTableViewDataSource, NSTabl
     @objc private func reloadCurrent() { load(url: currentURL) }
 
     @objc private func goUp() {
-        guard let url = URL(string: currentURL) else { return }
-        let parent = url.deletingLastPathComponent().absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let encoded = URLDisplay.encodeForSvn(currentURL)
+        guard let url = URL(string: encoded) else { return }
+        let parent = URLDisplay.decode(url.deletingLastPathComponent().absoluteString).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard parent.contains("://"), parent != currentURL else { return }
         load(url: parent)
     }
@@ -221,8 +222,9 @@ final class RepoBrowserWindow: NSWindowController, NSTableViewDataSource, NSTabl
     }
 
     @objc private func copyURLAction() {
+        let readable = URLDisplay.decode(selectedItemURL())
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(selectedItemURL(), forType: .string)
-        statusLabel.stringValue = "已复制 URL：\(selectedItemURL())"
+        NSPasteboard.general.setString(readable, forType: .string)
+        statusLabel.stringValue = "已复制 URL：\(readable)"
     }
 }

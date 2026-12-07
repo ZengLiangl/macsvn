@@ -484,7 +484,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             text = copy.revision.isEmpty ? "—" : "r\(copy.revision)"
             color = .secondaryLabelColor
         case "url":
-            text = copy.url
+            text = URLDisplay.decode(copy.url)
             color = .secondaryLabelColor
         default:
             text = copy.path

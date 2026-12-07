@@ -124,6 +124,7 @@ final class UpdateManager: NSObject {
     }
 
     private func presentUpdateWindow(release: GitHubRelease, asset: GitHubRelease.Asset?) {
+        (NSApp.delegate as? AppDelegate)?.ensureDockVisible()
         updateWindow?.close()
         let win = UpdateDownloadWindow(release: release, asset: asset) { [weak self] dmgURL in
             self?.installAndRelaunch(dmgURL: dmgURL)

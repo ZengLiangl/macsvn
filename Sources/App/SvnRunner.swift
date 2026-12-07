@@ -25,11 +25,21 @@ final class SvnTask {
         lock.unlock()
     }
 
+    private static func safeDirectory(_ url: URL?) -> URL? {
+        guard let url else { return nil }
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) {
+            return isDir.boolValue ? url : url.deletingLastPathComponent()
+        }
+        return url.deletingLastPathComponent()
+    }
+
     func run(exe: String, args: [String], cwd: URL?, onChunk: @escaping (String) -> Void) -> SvnResult {
-        runPipes(exe: exe, args: args, cwd: cwd, onChunk: onChunk)
+        runPipes(exe: exe, args: args, cwd: Self.safeDirectory(cwd), onChunk: onChunk)
     }
 
     func runPty(exe: String, args: [String], cwd: URL?, username: String, password: String, onChunk: @escaping (String) -> Void) -> SvnResult {
+        let cwd = Self.safeDirectory(cwd)
         let display = Self.display(exe: exe, args: args)
         var master: Int32 = 0
         var slave: Int32 = 0

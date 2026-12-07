@@ -253,6 +253,11 @@ let rolledStatus = StatusFile(
 )
 check(rolledStatus.effectiveBadge(for: "/wc/doc/clean-sibling") == nil, "clean sibling must not inherit parent badge")
 check(rolledStatus.effectiveBadge(for: "/wc/doc/newdir/child.txt") == .unversioned, "child inside unversioned dir inherits unversioned")
+// 回归校验：包含未跟踪子项的已版本化父目录，日志与复制 URL 必须可用，且不能当作未版本化目录丢进废纸篓
+let parentFlags = MenuPolicy.flags(paths: ["/wc/doc"], status: rolledStatus)
+check(parentFlags.log && parentFlags.copyURL && parentFlags.deleteVersioned && !parentFlags.trashUnversioned, "versioned parent with unversioned child keeps log/copyURL")
+let newDirFlags = MenuPolicy.flags(paths: ["/wc/doc/newdir"], status: rolledStatus)
+check(!newDirFlags.log && !newDirFlags.copyURL && newDirFlags.trashUnversioned, "truly unversioned dir disables log/copyURL")
 
 // 语义版本号比较校验
 check(VersionCompare.isNewer("v0.3.1", than: "0.3.0"), "patch bump")
@@ -260,5 +265,12 @@ check(VersionCompare.isNewer("0.10.0", than: "0.9.9"), "numeric minor bump")
 check(VersionCompare.isNewer("1.0.0", than: "0.9.9"), "major bump")
 check(!VersionCompare.isNewer("v0.3.0", than: "0.3.0"), "same version")
 check(!VersionCompare.isNewer("0.2.9", than: "0.3.0"), "older version")
+
+// 中文 URL 反编码与命令行安全编码校验
+let encodedURL = "http://172.19.100.202/svn/acquiring/trunk/doc/SAAS-EU/2026%E5%B9%B4/202612/20261207%E7%89%88%E6%9C%AC/%E6%B5%8B%E8%AF%95%E7%94%A8%E4%BE%8B"
+let decodedURL = "http://172.19.100.202/svn/acquiring/trunk/doc/SAAS-EU/2026年/202612/20261207版本/测试用例"
+check(URLDisplay.decode(encodedURL) == decodedURL, "url decode chinese")
+check(URLDisplay.encodeForSvn(decodedURL) == encodedURL, "url encode chinese")
+check(URLDisplay.encodeForSvn(encodedURL) == encodedURL, "url encode no double-encoding")
 
 print("core checks passed")
