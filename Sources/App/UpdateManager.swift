@@ -253,11 +253,18 @@ private final class UpdateDownloadWindow: NSWindowController, URLSessionDownload
         let notesView = NSTextView()
         notesView.isEditable = false
         notesView.isSelectable = true
-        notesView.font = NSFont.systemFont(ofSize: 12)
-        notesView.textContainerInset = NSSize(width: 8, height: 8)
-        notesView.string = (release.body?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        notesView.drawsBackground = true
+        notesView.backgroundColor = .textBackgroundColor
+        notesView.textContainerInset = NSSize(width: 12, height: 12)
+        notesView.linkTextAttributes = [
+            .foregroundColor: NSColor.linkColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand
+        ]
+        let rawNotes = (release.body?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? release.body!
             : "暂无详细更新说明。"
+        notesView.textStorage?.setAttributedString(MarkdownRenderer.render(rawNotes))
         let notesScroll = NSScrollView()
         notesScroll.documentView = notesView
         notesScroll.hasVerticalScroller = true
@@ -403,5 +410,160 @@ private final class UpdateDownloadWindow: NSWindowController, URLSessionDownload
         primaryButton.title = "重试下载"
         primaryButton.isEnabled = true
         cancelButton.title = "关闭"
+    }
+}
+
+/// 轻量原生 Markdown → NSAttributedString 渲染器（适配深浅色模式、标题、列表、加粗、行内代码与可点击链接）。
+private enum MarkdownRenderer {
+    static func render(_ markdown: String) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let lines = markdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+
+        for (idx, rawLine) in lines.enumerated() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            let isLast = idx == lines.count - 1
+            let suffix = isLast ? "" : "\n"
+
+            if trimmed.isEmpty {
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = 2
+                out.append(NSAttributedString(string: suffix, attributes: [
+                    .font: NSFont.systemFont(ofSize: 6),
+                    .paragraphStyle: p
+                ]))
+                continue
+            }
+
+            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+                let p = NSMutableParagraphStyle()
+                p.paragraphSpacingBefore = 6
+                p.paragraphSpacing = 6
+                out.append(NSAttributedString(string: "────────────────────────────────────────\(suffix)", attributes: [
+                    .font: NSFont.systemFont(ofSize: 10),
+                    .foregroundColor: NSColor.separatorColor,
+                    .paragraphStyle: p
+                ]))
+                continue
+            }
+
+            if trimmed.hasPrefix("### ") {
+                out.append(heading(String(trimmed.dropFirst(4)), size: 13.5, spaceBefore: 8, suffix: suffix))
+                continue
+            }
+            if trimmed.hasPrefix("## ") {
+                out.append(heading(String(trimmed.dropFirst(3)), size: 15, spaceBefore: 10, suffix: suffix))
+                continue
+            }
+            if trimmed.hasPrefix("# ") {
+                out.append(heading(String(trimmed.dropFirst(2)), size: 17, spaceBefore: 10, suffix: suffix))
+                continue
+            }
+
+            let leadingSpaces = rawLine.prefix { $0 == " " || $0 == "\t" }.count
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                let body = String(trimmed.dropFirst(2))
+                let nested = leadingSpaces >= 2
+                let bullet = nested ? "◦  " : "•  "
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = 4
+                p.paragraphSpacing = 3
+                p.firstLineHeadIndent = nested ? 22 : 8
+                p.headIndent = nested ? 34 : 20
+
+                let lineAttr = NSMutableAttributedString(string: bullet, attributes: [
+                    .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .paragraphStyle: p
+                ])
+                lineAttr.append(renderInline(body, baseFont: NSFont.systemFont(ofSize: 12.5), paragraph: p))
+                lineAttr.append(NSAttributedString(string: suffix, attributes: [.paragraphStyle: p]))
+                out.append(lineAttr)
+                continue
+            }
+
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = 4
+            p.paragraphSpacing = 4
+            let para = renderInline(trimmed, baseFont: NSFont.systemFont(ofSize: 12.5), paragraph: p)
+            let mutable = NSMutableAttributedString(attributedString: para)
+            mutable.append(NSAttributedString(string: suffix, attributes: [.paragraphStyle: p]))
+            out.append(mutable)
+        }
+        return out
+    }
+
+    private static func heading(_ text: String, size: CGFloat, spaceBefore: CGFloat, suffix: String) -> NSAttributedString {
+        let p = NSMutableParagraphStyle()
+        p.paragraphSpacingBefore = spaceBefore
+        p.paragraphSpacing = 4
+        let font = NSFont.boldSystemFont(ofSize: size)
+        let attr = NSMutableAttributedString(attributedString: renderInline(text, baseFont: font, paragraph: p))
+        attr.append(NSAttributedString(string: suffix, attributes: [.font: font, .paragraphStyle: p]))
+        return attr
+    }
+
+    /// 渲染行内 **加粗**、`代码`、[文字](链接)。
+    private static func renderInline(_ text: String, baseFont: NSFont, paragraph: NSParagraphStyle) -> NSAttributedString {
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph
+        ]
+        let boldFont = NSFontManager.shared.convert(baseFont, toHaveTrait: .boldFontMask)
+        let codeFont = NSFont.monospacedSystemFont(ofSize: max(11, baseFont.pointSize - 0.5), weight: .regular)
+
+        let pattern = #"(\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return NSAttributedString(string: text, attributes: baseAttrs)
+        }
+
+        let nsText = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+        if matches.isEmpty {
+            return NSAttributedString(string: text, attributes: baseAttrs)
+        }
+
+        let result = NSMutableAttributedString()
+        var cursor = 0
+        for match in matches {
+            let full = match.range
+            if full.location > cursor {
+                let plain = nsText.substring(with: NSRange(location: cursor, length: full.location - cursor))
+                result.append(NSAttributedString(string: plain, attributes: baseAttrs))
+            }
+
+            if match.range(at: 2).location != NSNotFound, match.range(at: 3).location != NSNotFound {
+                let label = nsText.substring(with: match.range(at: 2))
+                let href = nsText.substring(with: match.range(at: 3))
+                var attrs = baseAttrs
+                attrs[.foregroundColor] = NSColor.linkColor
+                if let url = URL(string: href) {
+                    attrs[.link] = url
+                }
+                result.append(NSAttributedString(string: label, attributes: attrs))
+            } else if match.range(at: 4).location != NSNotFound {
+                let boldText = nsText.substring(with: match.range(at: 4))
+                var attrs = baseAttrs
+                attrs[.font] = boldFont
+                result.append(NSAttributedString(string: boldText, attributes: attrs))
+            } else if match.range(at: 5).location != NSNotFound {
+                let codeText = nsText.substring(with: match.range(at: 5))
+                var attrs = baseAttrs
+                attrs[.font] = codeFont
+                attrs[.backgroundColor] = NSColor.quaternaryLabelColor
+                result.append(NSAttributedString(string: " \(codeText) ", attributes: attrs))
+            }
+
+            cursor = full.location + full.length
+        }
+
+        if cursor < nsText.length {
+            let tail = nsText.substring(from: cursor)
+            result.append(NSAttributedString(string: tail, attributes: baseAttrs))
+        }
+        return result
     }
 }
