@@ -21,8 +21,20 @@ final class SvnTask {
     func cancel() {
         lock.lock()
         cancelled = true
-        process?.terminate()
+        let proc = process
         lock.unlock()
+        guard let proc else { return }
+        proc.terminate()
+        // svn 偶尔不响应 SIGTERM：宽限 3 秒后强杀，避免调用方 waitUntilExit 卡死。
+        DispatchQueue.global().async {
+            let deadline = Date().addingTimeInterval(3)
+            while Date() < deadline, proc.isRunning {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if proc.isRunning {
+                kill(proc.processIdentifier, SIGKILL)
+            }
+        }
     }
 
     private static func safeDirectory(_ url: URL?) -> URL? {
@@ -75,6 +87,7 @@ final class SvnTask {
         }
         close(slave)
         var data = Data()
+        let decoder = ChunkDecoder()
         var sentUser = username.isEmpty
         var sentPass = false
         while true {
@@ -83,8 +96,10 @@ final class SvnTask {
             if count > 0 {
                 let chunk = Data(buffer.prefix(count))
                 data.append(chunk)
-                let piece = String(data: chunk, encoding: .utf8) ?? ""
-                DispatchQueue.main.async { onChunk(piece) }
+                let piece = decoder.decode(chunk)
+                if !piece.isEmpty {
+                    DispatchQueue.main.async { onChunk(piece) }
+                }
                 let text = String(data: data, encoding: .utf8) ?? ""
                 if !sentUser, text.contains("Username:") {
                     write(master, (username + "\n"), &sentUser)
@@ -109,6 +124,7 @@ final class SvnTask {
         }
         proc.waitUntilExit()
         close(master)
+        _ = decoder.flush()
         let cancelled = proc.terminationReason == .uncaughtSignal
         return SvnResult(code: proc.terminationStatus, stdout: data, stderr: Data(), display: display, cancelled: cancelled)
     }
@@ -153,32 +169,74 @@ final class SvnTask {
         } catch {
             return SvnResult(code: 127, stdout: Data(), stderr: Data("无法启动 svn：\(error.localizedDescription)".utf8), display: display, cancelled: false)
         }
-        let group = DispatchGroup()
+
+        // 两条管道增量读取：长命令的输出实时进进度窗口。
+        // 读端设为非阻塞，主进程退出后再给残余数据 0.5 秒收尾时间就关闭读端，
+        // 不会因 svn 派生的子进程继承写端而永久阻塞（阻塞读 + readDataToEndOfFile 的问题）。
         let box = OutputBox()
-        group.enter()
-        DispatchQueue.global().async {
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            box.stdout = data
-            let text = String(data: data, encoding: .utf8) ?? ""
-            DispatchQueue.main.async { onChunk(text) }
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global().async {
-            let data = err.fileHandleForReading.readDataToEndOfFile()
-            box.stderr = data
-            let text = String(data: data, encoding: .utf8) ?? ""
-            DispatchQueue.main.async { onChunk(text) }
-            group.leave()
+        let decoder = ChunkDecoder()
+        let group = DispatchGroup()
+        for pipe in [out, err] {
+            group.enter()
+            DispatchQueue.global().async {
+                var collected = Data()
+                let fd = pipe.fileHandleForReading.fileDescriptor
+                _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+                var buffer = [UInt8](repeating: 0, count: 65536)
+                var drainDeadline: Date?
+                while true {
+                    let count = Darwin.read(fd, &buffer, buffer.count)
+                    if count > 0 {
+                        drainDeadline = nil
+                        let chunk = Data(buffer.prefix(count))
+                        collected.append(chunk)
+                        if pipe === out {
+                            let piece = decoder.decode(chunk)
+                            if !piece.isEmpty {
+                                DispatchQueue.main.async { onChunk(piece) }
+                            }
+                        }
+                    } else if count == 0 {
+                        break // EOF：所有写端都已关闭
+                    } else if errno == EINTR {
+                        continue
+                    } else if errno == EAGAIN {
+                        if proc.isRunning {
+                            Thread.sleep(forTimeInterval: 0.02)
+                            continue
+                        }
+                        let deadline = drainDeadline ?? Date().addingTimeInterval(0.5)
+                        drainDeadline = deadline
+                        if Date() < deadline {
+                            Thread.sleep(forTimeInterval: 0.02)
+                            continue
+                        }
+                        break // 主进程已退出且管道暂时无数据：放弃等待孙进程持有的写端
+                    } else {
+                        break
+                    }
+                }
+                if pipe === out {
+                    box.stdout = collected
+                    let tail = decoder.flush()
+                    if !tail.isEmpty {
+                        DispatchQueue.main.async { onChunk(tail) }
+                    }
+                } else {
+                    box.stderr = collected
+                }
+                group.leave()
+            }
         }
         group.wait()
         proc.waitUntilExit()
+        let cancelled = proc.terminationReason == .uncaughtSignal
         return SvnResult(
             code: proc.terminationStatus,
             stdout: box.stdout,
             stderr: box.stderr,
             display: display,
-            cancelled: proc.terminationReason == .uncaughtSignal
+            cancelled: cancelled
         )
     }
 
@@ -207,4 +265,40 @@ final class SvnTask {
 private final class OutputBox {
     var stdout = Data()
     var stderr = Data()
+}
+
+/// 跨 chunk 的增量 UTF-8 解码：多字节字符被拆在两个读块之间时也能正确还原，
+// 避免逐块 String(data:encoding:) 在截断处整块丢字。
+private final class ChunkDecoder {
+    private var buffer = Data()
+
+    /// 返回本次可安全解码的文本；被截断的多字节字符留在缓冲里等下一个 chunk。
+    func decode(_ chunk: Data) -> String {
+        buffer.append(chunk)
+        guard let (text, remainder) = Self.takeValidPrefix(buffer) else { return "" }
+        buffer = remainder
+        return text
+    }
+
+    /// 流结束时冲出剩余缓冲。
+    func flush() -> String {
+        defer { buffer.removeAll() }
+        return String(decoding: buffer, as: UTF8.self)
+    }
+
+    /// 取出最长的合法 UTF-8 前缀；剩余末尾可能是被截断的多字节字符。
+    private static func takeValidPrefix(_ data: Data) -> (String, Data)? {
+        if let text = String(data: data, encoding: .utf8) {
+            return (text, Data())
+        }
+        for keep in 1...3 where keep < data.count {
+            let head = data.prefix(data.count - keep)
+            if let text = String(data: head, encoding: .utf8) {
+                return (text, Data(data.suffix(keep)))
+            }
+        }
+        if data.count <= 3 { return nil } // 太短且非法：可能是半个多字节字符，继续等
+        // 不是合法 UTF-8 的字节流（如 GBK 输出）：容错转出，避免缓冲无限堆积
+        return (String(decoding: data, as: UTF8.self), Data())
+    }
 }
