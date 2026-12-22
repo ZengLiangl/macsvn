@@ -106,10 +106,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
         switch invocation.action {
         case .update:
             withPaths(invocation, paths) { [weak self] chosen in
-                self?.launch(title: "更新", actionArgs: SvnCommands.update(chosen, revision: nil), cwd: root, write: true, password: nil, username: nil, trust: false, promptsLeft: 2) { [weak self] result in
-                    self?.monitor?.scan(root: root.path)
-                    self?.showUpdateSummary(result, cwd: root)
-                }
+                self?.runUpdate(paths: chosen, revision: nil, cwd: root)
             }
         case .updateToRevision:
             guard let revision = Dialog.ask("更新至指定版本", "填写修订版本号，或 {日期}（留空或 HEAD 表示最新）。", value: "HEAD") else { return }
@@ -118,10 +115,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
                 return
             }
             let value = (revision.isEmpty || revision == "HEAD") ? nil : revision
-            launch(title: "更新至指定版本", actionArgs: SvnCommands.update(paths, revision: value), cwd: root, write: true, password: nil, username: nil, trust: false, promptsLeft: 2) { [weak self] result in
-                self?.monitor?.scan(root: root.path)
-                self?.showUpdateSummary(result, cwd: root)
-            }
+            runUpdate(paths: paths, revision: value, cwd: root)
         case .commit:
             prepareCommit(paths: paths, cwd: root)
         case .add:
@@ -721,20 +715,32 @@ final class CommandCenter: NSObject, NSWindowDelegate {
                 return
             }
             let history = self.database?.loadSettings().commitMessageHistory ?? []
-            let window = CommitWindow(
-                rootPath: cwd.path,
+            let wcURL = self.database?.workingCopy(containing: cwd.path)?.url ?? ""
+            let target = CommitTarget.resolve(
+                paths: paths,
+                wcRoot: cwd.path,
+                wcURL: wcURL,
                 entries: entries,
+                isDirectory: { self.isDirectory($0) }
+            )
+            let window = CommitWindow(
+                target: target,
+                entries: entries,
+                explicitPaths: Set(paths.map(PathID.normalize)),
                 history: history,
                 onDiff: { [weak self] entry in
                     self?.showBaseDiff(entry.path, cwd: cwd)
                 },
+                onShowLog: { [weak self] in
+                    self?.showLog(target.targetPath, cwd: cwd)
+                },
                 onCommit: { [weak self] message, chosen, unversionedToAdd in
                     guard let self else { return }
-                    let doCommit = {
-                        self.launch(title: "提交", actionArgs: SvnCommands.commit(chosen, message: message), cwd: cwd, write: true, password: nil, username: nil, trust: false, promptsLeft: 2) { result in
+                    let doCommit: ([String]) -> Void = { commitPaths in
+                        self.launch(title: "提交", actionArgs: SvnCommands.commit(commitPaths, message: message), cwd: cwd, write: true, password: nil, username: nil, trust: false, promptsLeft: 2) { result in
+                            self.monitor?.scan(root: cwd.path)
                             guard result.code == 0 else { return }
                             self.database?.rememberCommitMessage(message)
-                            self.monitor?.scan(root: cwd.path)
                             if let revision = CommitOutput.revision(from: result.combinedText) {
                                 self.main?.setStatus("提交完成 r\(revision)")
                             } else {
@@ -743,14 +749,20 @@ final class CommandCenter: NSObject, NSWindowDelegate {
                         }
                     }
                     if unversionedToAdd.isEmpty {
-                        doCommit()
+                        doCommit(chosen)
                     } else {
                         self.launch(title: "纳入版本控制", actionArgs: SvnCommands.add(unversionedToAdd, depth: "infinity"), cwd: cwd, write: true, password: nil, username: nil, trust: false, promptsLeft: 1, quiet: true) { addRes in
                             guard addRes.code == 0 else {
-                                Dialog.info("添加未跟踪文件失败", addRes.combinedText)
+                                self.monitor?.scan(root: cwd.path)
+                                Dialog.info("添加未版本化文件失败", addRes.combinedText)
                                 return
                             }
-                            doCommit()
+                            let commitPaths = CommitOutput.mergeAddedAncestors(
+                                chosen: chosen,
+                                addOutput: addRes.stdoutText,
+                                cwd: cwd
+                            )
+                            doCommit(commitPaths)
                         }
                     }
                 }
@@ -817,10 +829,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
                 },
                 onUpdateToRev: { [weak self] rev in
                     guard Dialog.confirm("更新至 r\(rev)", "确定将「\(name)」更新到修订版本 r\(rev)？", ok: "更新") else { return }
-                    self?.launch(title: "更新至 r\(rev)", actionArgs: SvnCommands.update([path], revision: rev), cwd: cwd, write: true, password: nil, username: nil, trust: false, promptsLeft: 2) { res in
-                        self?.monitor?.scan(root: cwd.path)
-                        self?.showUpdateSummary(res, cwd: cwd)
-                    }
+                    self?.runUpdate(paths: [path], revision: rev, cwd: cwd)
                 },
                 onLoadMore: { [weak self] startRev, done in
                     self?.launch(title: "加载更多日志", actionArgs: SvnCommands.log(path, limit: 50, startRevision: startRev), cwd: cwd, write: false, password: nil, username: nil, trust: false, promptsLeft: 1, quiet: true) { moreRes in
@@ -955,6 +964,8 @@ final class CommandCenter: NSObject, NSWindowDelegate {
         trust: Bool,
         promptsLeft: Int,
         quiet: Bool = false,
+        onStart: ((SvnTask, String) -> Void)? = nil,
+        onChunk: ((String) -> Void)? = nil,
         finish: @escaping (SvnResult) -> Void
     ) {
         guard let database else { return }
@@ -974,25 +985,29 @@ final class CommandCenter: NSObject, NSWindowDelegate {
         let account = database.workingCopy(containing: cwd.path)?.repositoryRoot ?? ""
         let name = username ?? database.workingCopy(containing: cwd.path)?.username
         let args = SvnCommands.globals(interactive: password != nil, username: name, trust: trust) + actionArgs
+        let displayCommand = SvnTask.display(exe: exe, args: args)
         let deferWindow = !quiet && database.loadSettings().hideProgressOnSuccess
         let progress = ProgressWindow()
         var presented = false
         if !quiet, !deferWindow {
             keep(progress)
-            progress.present(title: title, command: SvnTask.display(exe: exe, args: args))
+            progress.present(title: title, command: displayCommand)
             presented = true
         }
         let task = SvnTask()
         progress.onStop = { task.cancel() }
+        onStart?(task, displayCommand)
         DispatchQueue.global(qos: .userInitiated).async {
             let result: SvnResult
             if let password {
                 result = task.runPty(exe: exe, args: args, cwd: cwd, username: name ?? "", password: password) { chunk in
                     if presented { progress.append(chunk) }
+                    onChunk?(chunk)
                 }
             } else {
                 result = task.run(exe: exe, args: args, cwd: cwd) { chunk in
                     if presented { progress.append(chunk) }
+                    onChunk?(chunk)
                 }
             }
             DispatchQueue.main.async {
@@ -1002,7 +1017,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
                         progress.finish(result)
                     } else if result.code != 0 {
                         self.keep(progress)
-                        progress.present(title: title, command: SvnTask.display(exe: exe, args: args))
+                        progress.present(title: title, command: displayCommand)
                         progress.append(result.combinedText)
                         progress.finish(result)
                     }
@@ -1010,12 +1025,12 @@ final class CommandCenter: NSObject, NSWindowDelegate {
                 AppLog.write("\(result.display) -> \(result.code)")
                 if result.code != 0, promptsLeft > 0, SvnFailure.isCertificate(result), !trust,
                    Dialog.confirm("证书不受信任", "是否只对下一次尝试临时信任服务器证书？", ok: "临时信任") {
-                    self.launch(title: title, actionArgs: actionArgs, cwd: cwd, write: write, password: password, username: name, trust: true, promptsLeft: promptsLeft - 1, quiet: quiet, finish: finish)
+                    self.launch(title: title, actionArgs: actionArgs, cwd: cwd, write: write, password: password, username: name, trust: true, promptsLeft: promptsLeft - 1, quiet: quiet, onStart: onStart, onChunk: onChunk, finish: finish)
                     return
                 }
                 if result.code != 0, promptsLeft > 0, SvnFailure.isAuth(result) {
                     if password == nil, let saved = KeychainPassword.load(account: account), !saved.isEmpty {
-                        self.launch(title: title, actionArgs: actionArgs, cwd: cwd, write: write, password: saved, username: name, trust: trust, promptsLeft: promptsLeft - 1, quiet: quiet, finish: finish)
+                        self.launch(title: title, actionArgs: actionArgs, cwd: cwd, write: write, password: saved, username: name, trust: trust, promptsLeft: promptsLeft - 1, quiet: quiet, onStart: onStart, onChunk: onChunk, finish: finish)
                         return
                     }
                     if let entered = Dialog.credentials(host: account.isEmpty ? cwd.path : account, username: name ?? "") {
@@ -1024,7 +1039,7 @@ final class CommandCenter: NSObject, NSWindowDelegate {
                             copy.username = entered.user
                             database.upsert(copy)
                         }
-                        self.launch(title: title, actionArgs: actionArgs, cwd: cwd, write: write, password: entered.password, username: entered.user, trust: trust, promptsLeft: promptsLeft - 1, quiet: quiet, finish: finish)
+                        self.launch(title: title, actionArgs: actionArgs, cwd: cwd, write: write, password: entered.password, username: entered.user, trust: trust, promptsLeft: promptsLeft - 1, quiet: quiet, onStart: onStart, onChunk: onChunk, finish: finish)
                         return
                     }
                 }
@@ -1034,21 +1049,76 @@ final class CommandCenter: NSObject, NSWindowDelegate {
         }
     }
 
-    private func showUpdateSummary(_ result: SvnResult, cwd: URL) {
-        guard result.code == 0 else { return }
-        let summary = UpdateOutput.parse(result.combinedText, cwd: cwd)
-        guard summary.hasChanges else {
-            if let revision = summary.revision {
-                main?.setStatus("已是最新（r\(revision)）")
-            } else {
-                main?.setStatus("已是最新")
-            }
-            return
+    private func runUpdate(paths: [String], revision: String?, cwd: URL) {
+        guard !paths.isEmpty else { return }
+        let normalizedPaths = paths.map(PathID.normalize)
+        let targetTitle: String
+        let displayBasePath: String
+        let targetSubtitle: String
+        if normalizedPaths.count == 1 {
+            let only = normalizedPaths[0]
+            targetTitle = URL(fileURLWithPath: only).lastPathComponent
+            displayBasePath = isDirectory(only) ? only : PathID.normalize(cwd.path)
+            targetSubtitle = revision.map { "\(only) · 目标版本 \($0)" } ?? only
+        } else {
+            targetTitle = "\(cwd.lastPathComponent)（\(normalizedPaths.count) 项）"
+            displayBasePath = PathID.normalize(cwd.path)
+            targetSubtitle = revision.map { "\(cwd.path)（共 \(normalizedPaths.count) 项）· 目标版本 \($0)" }
+                ?? "\(cwd.path)（共 \(normalizedPaths.count) 项）"
         }
-        var text = "已更新 \(summary.entries.count) 项"
-        if let revision = summary.revision { text += "，当前 r\(revision)" }
-        main?.setStatus(text)
-        show(UpdateWindow(summary: summary))
+        let title = revision.map { "更新至 \($0)" } ?? "更新"
+        var updateWindow: UpdateWindow?
+        launch(
+            title: title,
+            actionArgs: SvnCommands.update(normalizedPaths, revision: revision),
+            cwd: cwd,
+            write: true,
+            password: nil,
+            username: nil,
+            trust: false,
+            promptsLeft: 2,
+            quiet: true,
+            onStart: { [weak self] task, command in
+                guard let self else { return }
+                if let existing = updateWindow {
+                    existing.beginAttempt(command: command, isRetry: true) { task.cancel() }
+                } else {
+                    let win = UpdateWindow(
+                        targetTitle: targetTitle,
+                        targetSubtitle: targetSubtitle,
+                        displayBasePath: displayBasePath,
+                        cwd: cwd,
+                        command: command,
+                        onStop: { task.cancel() }
+                    )
+                    updateWindow = win
+                    self.show(win)
+                }
+            },
+            onChunk: { chunk in
+                updateWindow?.appendChunk(chunk)
+            },
+            finish: { [weak self] result in
+                guard let self else { return }
+                self.monitor?.scan(root: cwd.path)
+                let summary = UpdateOutput.parse(result.combinedText, cwd: cwd)
+                updateWindow?.finish(result: result, summary: summary)
+                if result.cancelled {
+                    self.main?.setStatus("更新已停止")
+                } else if result.code != 0 {
+                    self.main?.setStatus("更新失败（退出码 \(result.code)）")
+                } else if summary.hasChanges {
+                    var text = "已更新 \(summary.entries.count) 项"
+                    if let rev = summary.revision { text += "，当前 r\(rev)" }
+                    self.main?.setStatus(text)
+                } else if let rev = summary.revision {
+                    self.main?.setStatus("已是最新（r\(rev)）")
+                } else {
+                    self.main?.setStatus("已是最新")
+                }
+                updateWindow = nil
+            }
+        )
     }
 
     private func paste(paths: [String], root: URL) {

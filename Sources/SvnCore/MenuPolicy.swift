@@ -98,11 +98,12 @@ public enum MenuPolicy {
         let anySelfUnversioned = selfUnversionedFlags.contains(true)
         let anyVersioned = selfUnversionedFlags.contains(false)
 
-        // 提交：已修改(已替换)、新添加(复制的、新移来)、已删除(已移走、已丢失)
-        flags.commit = badges.contains { badge in
+        let hasVersionedChanges = badges.contains { badge in
             badge == .modified || badge == .added || badge == .deleted
                 || badge == .missing || badge == .conflict
         }
+        // 工作副本内始终允许打开「提交…」，便于直接勾选未版本化文件并自动 add 后提交
+        flags.commit = true
 
         flags.log = !allUnversioned
         flags.copyURL = !allUnversioned
@@ -148,9 +149,9 @@ public enum MenuPolicy {
         flags.relocate = !allUnversioned
         flags.repoBrowser = !allUnversioned
         flags.exportWC = !allUnversioned
-        flags.shelve = flags.commit
+        flags.shelve = hasVersionedChanges
         flags.manageShelves = true
-        flags.createPatch = flags.commit
+        flags.createPatch = hasVersionedChanges
         flags.applyPatch = true
         flags.blame = paths.count == 1 && !allUnversioned
         flags.upgradeWC = true

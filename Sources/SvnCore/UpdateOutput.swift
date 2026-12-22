@@ -74,30 +74,35 @@ public enum UpdateOutput {
                 }
                 continue
             }
-            // 这些是过程说明，不是文件记录
-            if trimmed.hasPrefix("Updating ")
-                || trimmed.hasPrefix("Fetching ")
-                || trimmed.hasPrefix("External")
-                || trimmed.hasPrefix("Restored ")
-                || trimmed.hasPrefix("Skipped ") {
-                if trimmed.hasPrefix("Skipped ") { summary.notes.append(trimmed) }
-                continue
-            }
-            if trimmed.hasPrefix("Summary of conflicts") {
+            if trimmed.hasPrefix("Skipped ") || trimmed.hasPrefix("Summary of conflicts")
+                || trimmed.hasPrefix("Tree conflict") || trimmed.hasPrefix("Text conflicts") {
                 summary.notes.append(trimmed)
                 continue
             }
-            if trimmed.hasPrefix("Tree conflict") || trimmed.hasPrefix("Text conflicts") {
-                summary.notes.append(trimmed)
-                continue
-            }
-
-            if let entry = entry(from: trimmed, cwd: cwd) {
+            if let entry = parseEntryLine(trimmed, cwd: cwd) {
                 summary.entries.append(entry)
             }
         }
         if summary.entries.isEmpty { summary.upToDate = summary.upToDate || summary.revision != nil }
         return summary
+    }
+
+    public static func parseEntryLine(_ rawLine: String, cwd: URL) -> UpdateEntry? {
+        let trimmed = rawLine.replacingOccurrences(of: "\r", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        if revisionNumber(from: trimmed) != nil { return nil }
+        if trimmed.hasPrefix("Updating ")
+            || trimmed.hasPrefix("Fetching ")
+            || trimmed.hasPrefix("External")
+            || trimmed.hasPrefix("Restored ")
+            || trimmed.hasPrefix("Skipped ")
+            || trimmed.hasPrefix("Summary of conflicts")
+            || trimmed.hasPrefix("Tree conflict")
+            || trimmed.hasPrefix("Text conflicts") {
+            return nil
+        }
+        return entry(from: trimmed, cwd: cwd)
     }
 
     private static func revisionNumber(from line: String) -> String? {
@@ -130,11 +135,172 @@ public enum UpdateOutput {
     }
 }
 
+/// 增量解析 `svn update` 的流式输出，支持按任意 chunk 边界切分。
+public struct UpdateStreamParser {
+    private let cwd: URL
+    private var pending = ""
+
+    public init(cwd: URL) {
+        self.cwd = cwd
+    }
+
+    public mutating func reset() {
+        pending = ""
+    }
+
+    public mutating func append(_ chunk: String) -> [UpdateEntry] {
+        pending += chunk
+        var parsed: [UpdateEntry] = []
+        while let newline = pending.firstIndex(of: "\n") {
+            let line = String(pending[..<newline])
+            pending.removeSubrange(...newline)
+            if let entry = UpdateOutput.parseEntryLine(line, cwd: cwd) {
+                parsed.append(entry)
+            }
+        }
+        return parsed
+    }
+
+    public mutating func flush() -> [UpdateEntry] {
+        let tail = pending
+        pending = ""
+        guard let entry = UpdateOutput.parseEntryLine(tail, cwd: cwd) else { return [] }
+        return [entry]
+    }
+}
+
 /// 解析 `svn commit` 的输出，取出新修订号。
 public enum CommitOutput {
     public static func revision(from text: String) -> String? {
         guard let range = text.range(of: "Committed revision ") else { return nil }
         let digits = text[range.upperBound...].prefix { $0.isNumber }
         return digits.isEmpty ? nil : String(digits)
+    }
+
+    /// 解析 `svn add --parents` 输出，将顺带纳入版本控制的祖先目录并入待提交列表，
+    /// 避免稀疏检出场景下仅传子路径导致 `svn commit` 报 E200009。
+    public static func mergeAddedAncestors(chosen: [String], addOutput: String, cwd: URL) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        for path in chosen {
+            let normalized = PathID.normalize(path)
+            if seen.insert(normalized).inserted {
+                result.append(normalized)
+            }
+        }
+        var ancestors: [String] = []
+        var ancestorSeen: Set<String> = []
+        for rawLine in addOutput.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = String(rawLine).replacingOccurrences(of: "\r", with: "")
+            let trimmed = line.drop { $0 == " " || $0 == "\t" }
+            guard trimmed.hasPrefix("A ") || trimmed.hasPrefix("A\t") else { continue }
+            let rest = trimmed.dropFirst().drop { $0 == " " || $0 == "\t" }
+            guard !rest.isEmpty else { continue }
+            let added = PathID.resolve(String(rest), cwd: cwd)
+            guard !seen.contains(added), !ancestorSeen.contains(added) else { continue }
+            let isStrictAncestor = result.contains { target in
+                target != added && PathID.isInside(target, root: added)
+            }
+            if isStrictAncestor {
+                ancestorSeen.insert(added)
+                ancestors.append(added)
+            }
+        }
+        ancestors.sort { $0.count < $1.count }
+        return ancestors + result
+    }
+}
+
+/// 描述一次提交对话框的目标目录、相对路径基准以及顶部展示的 URL。
+public struct CommitTarget: Equatable {
+    public var targetPath: String
+    public var displayBasePath: String
+    public var commitToURL: String
+
+    public init(targetPath: String, displayBasePath: String, commitToURL: String) {
+        self.targetPath = targetPath
+        self.displayBasePath = displayBasePath
+        self.commitToURL = commitToURL
+    }
+
+    public static func resolve(
+        paths: [String],
+        wcRoot: String,
+        wcURL: String,
+        entries: [StatusEntry],
+        isDirectory: (String) -> Bool
+    ) -> CommitTarget {
+        let normalizedRoot = PathID.normalize(wcRoot)
+        let normalizedPaths = paths.map(PathID.normalize)
+
+        let rawTarget: String
+        if normalizedPaths.isEmpty {
+            rawTarget = normalizedRoot
+        } else if normalizedPaths.count == 1 {
+            let only = normalizedPaths[0]
+            rawTarget = isDirectory(only)
+                ? only
+                : URL(fileURLWithPath: only).deletingLastPathComponent().path
+        } else {
+            let dirs = normalizedPaths.map { path in
+                isDirectory(path) ? path : URL(fileURLWithPath: path).deletingLastPathComponent().path
+            }
+            rawTarget = commonAncestor(of: dirs) ?? normalizedRoot
+        }
+
+        let targetPath = PathID.isInside(rawTarget, root: normalizedRoot)
+            ? PathID.normalize(rawTarget)
+            : normalizedRoot
+
+        var displayBasePath = targetPath
+        if targetPath != normalizedRoot,
+           entries.contains(where: { PathID.normalize($0.path) == targetPath }) {
+            let parent = PathID.normalize(URL(fileURLWithPath: targetPath).deletingLastPathComponent().path)
+            displayBasePath = PathID.isInside(parent, root: normalizedRoot) ? parent : normalizedRoot
+        }
+
+        let decodedRootURL = URLDisplay.decode(wcURL).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let commitToURL: String
+        if decodedRootURL.isEmpty {
+            commitToURL = ""
+        } else if targetPath == normalizedRoot {
+            commitToURL = decodedRootURL
+        } else if targetPath.hasPrefix(normalizedRoot + "/") {
+            let rel = String(targetPath.dropFirst(normalizedRoot.count + 1))
+            commitToURL = "\(decodedRootURL)/\(rel)"
+        } else {
+            commitToURL = decodedRootURL
+        }
+
+        return CommitTarget(
+            targetPath: targetPath,
+            displayBasePath: displayBasePath,
+            commitToURL: commitToURL
+        )
+    }
+
+    public func relativePath(for path: String) -> String {
+        let normalized = PathID.normalize(path)
+        if normalized == displayBasePath { return "." }
+        let prefix = displayBasePath + "/"
+        if normalized.hasPrefix(prefix) {
+            return String(normalized.dropFirst(prefix.count))
+        }
+        return normalized
+    }
+
+    private static func commonAncestor(of paths: [String]) -> String? {
+        guard let first = paths.first else { return nil }
+        var prefix = URL(fileURLWithPath: first).pathComponents
+        for path in paths.dropFirst() {
+            let components = URL(fileURLWithPath: path).pathComponents
+            var match = 0
+            while match < prefix.count && match < components.count && prefix[match] == components[match] {
+                match += 1
+            }
+            prefix = Array(prefix.prefix(match))
+            if prefix.isEmpty { return nil }
+        }
+        return PathID.normalize(NSString.path(withComponents: prefix))
     }
 }

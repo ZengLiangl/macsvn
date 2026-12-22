@@ -56,7 +56,7 @@ check(CommandURLCodec.decode(url) == invocation, "url roundtrip")
 
 var status = StatusFile(roots: ["/wc"], scanned: ["/wc"], badges: [:])
 let clean = MenuPolicy.flags(paths: ["/wc/a.txt"], status: status)
-check(clean.inWorkingCopy && !clean.commit && clean.update && clean.deleteVersioned, "clean menu")
+check(clean.inWorkingCopy && clean.commit && !clean.shelve && !clean.createPatch && clean.update && clean.deleteVersioned, "clean menu")
 status.badges["/wc/a.txt"] = BadgeKind.modified.rawValue
 let dirty = MenuPolicy.flags(paths: ["/wc/a.txt"], status: status)
 check(dirty.commit && dirty.diffBase && !dirty.add, "dirty menu")
@@ -88,11 +88,13 @@ let wcStatus = StatusFile(
     needsLock: ["/wc/plain.txt"]
 )
 
-// 提交：已修改 / 新添加 / 已删除 时可用
+// 提交：工作副本内始终可用（支持打开后直接勾选未版本化文件）
 check(MenuPolicy.flags(paths: ["/wc/mod.txt"], status: wcStatus).commit, "commit on modified")
 check(MenuPolicy.flags(paths: ["/wc/add.txt"], status: wcStatus).commit, "commit on added")
 check(MenuPolicy.flags(paths: ["/wc/del.txt"], status: wcStatus).commit, "commit on deleted")
-check(!MenuPolicy.flags(paths: ["/wc/plain.txt"], status: wcStatus).commit, "no commit on clean")
+check(MenuPolicy.flags(paths: ["/wc/plain.txt"], status: wcStatus).commit, "commit available on clean wc path")
+check(MenuPolicy.flags(paths: ["/wc/new.txt"], status: wcStatus).commit, "commit available on unversioned wc path")
+check(!MenuPolicy.flags(paths: ["/outside"], status: wcStatus).commit, "no commit outside wc")
 
 // 更新：受版本控制即可
 check(MenuPolicy.flags(paths: ["/wc/plain.txt"], status: wcStatus).update, "update in wc")
@@ -184,6 +186,20 @@ Updated to revision 9.
 let conflicted = UpdateOutput.parse(conflict, cwd: URL(fileURLWithPath: "/wc"))
 check(conflicted.entries.first?.label == "冲突", "conflict label")
 
+// 流式更新解析（跨 chunk 行边界与中文路径）
+var stream = UpdateStreamParser(cwd: URL(fileURLWithPath: "/wc"))
+check(stream.append("Updating '.':\nU    文档/测").isEmpty, "stream waits for newline")
+let s1 = stream.append("试.docx\nA    新增.txt\nAt revision 12.\n")
+check(s1.count == 2, "stream emitted 2 entries")
+check(s1[0] == UpdateEntry(action: "U", path: "/wc/文档/测试.docx"), "stream chinese path")
+check(s1[1] == UpdateEntry(action: "A", path: "/wc/新增.txt"), "stream second entry")
+check(stream.append("D    tail.txt").isEmpty, "stream buffers trailing line")
+let sFlush = stream.flush()
+check(sFlush == [UpdateEntry(action: "D", path: "/wc/tail.txt")], "stream flush parses trailing line")
+_ = stream.append("U    discard.txt")
+stream.reset()
+check(stream.flush().isEmpty, "stream reset clears pending buffer")
+
 // 提交输出解析
 check(CommitOutput.revision(from: "Sending a.txt\nCommitted revision 12068.") == "12068", "commit revision")
 check(CommitOutput.revision(from: "nothing to commit") == nil, "commit no revision")
@@ -234,11 +250,63 @@ check(blameLines.count == 2 && blameLines[0].author == "alice" && blameLines[1].
 let shelves = SvnXML.parseShelves("wip-ui  2 mins ago\n  1 path modified\nfix-auth  1 hour ago\n")
 check(shelves.count == 2 && shelves[0].name == "wip-ui" && shelves[1].name == "fix-auth", "shelf list parse")
 
-check(StatusLabels.chinese(for: "modified") == "已修改" && StatusLabels.chinese(for: "conflicted") == "有冲突", "chinese status")
+check(StatusLabels.chinese(for: "modified") == "已修改" && StatusLabels.chinese(for: "conflicted") == "有冲突" && StatusLabels.chinese(for: "unversioned") == "未版本化", "chinese status")
 let modFlags = MenuPolicy.flags(paths: ["/wc/mod.txt"], status: wcStatus)
 check(modFlags.rename && modFlags.properties && modFlags.branch && modFlags.shelve && modFlags.createPatch && modFlags.blame, "extended flags on modified")
 let unvFlags = MenuPolicy.flags(paths: ["/wc/new.txt"], status: wcStatus)
-check(unvFlags.ignore && !unvFlags.rename && !unvFlags.blame, "extended flags on unversioned")
+check(unvFlags.ignore && unvFlags.commit && !unvFlags.shelve && !unvFlags.createPatch && !unvFlags.rename && !unvFlags.blame, "extended flags on unversioned")
+
+// svn add --parents 祖先目录合并校验
+let plainAddMerged = CommitOutput.mergeAddedAncestors(
+    chosen: ["/wc/a.docx"],
+    addOutput: "A         /wc/a.docx\n",
+    cwd: URL(fileURLWithPath: "/wc")
+)
+check(plainAddMerged == ["/wc/a.docx"], "plain add does not duplicate")
+let parentAddMerged = CommitOutput.mergeAddedAncestors(
+    chosen: ["/wc/sub/nested/a.docx"],
+    addOutput: """
+    A         sub
+    A         sub/nested
+    A         sub/nested/a.docx
+    A         other/unrelated.txt
+    """,
+    cwd: URL(fileURLWithPath: "/wc")
+)
+check(parentAddMerged == ["/wc/sub", "/wc/sub/nested", "/wc/sub/nested/a.docx"], "parents prepended shallowest first")
+
+// CommitTarget 校验
+let subTarget = CommitTarget.resolve(
+    paths: ["/wc/doc/202612"],
+    wcRoot: "/wc",
+    wcURL: "http://svn.example.com/repo/trunk/%E6%96%87%E6%A1%A3",
+    entries: [StatusEntry(path: "/wc/doc/202612/a.docx", item: "unversioned", badge: .unversioned)],
+    isDirectory: { $0 == "/wc/doc/202612" }
+)
+check(subTarget.targetPath == "/wc/doc/202612", "sub target path")
+check(subTarget.displayBasePath == "/wc/doc/202612", "sub display base")
+check(subTarget.commitToURL == "http://svn.example.com/repo/trunk/文档/doc/202612", "sub decoded commit url")
+check(subTarget.relativePath(for: "/wc/doc/202612/a.docx") == "a.docx", "sub relative path")
+
+let singleFileTarget = CommitTarget.resolve(
+    paths: ["/wc/doc/202612/a.docx"],
+    wcRoot: "/wc",
+    wcURL: "http://svn.example.com/repo/trunk",
+    entries: [StatusEntry(path: "/wc/doc/202612/a.docx", item: "unversioned", badge: .unversioned)],
+    isDirectory: { _ in false }
+)
+check(singleFileTarget.targetPath == "/wc/doc/202612", "single file uses parent dir")
+check(singleFileTarget.commitToURL == "http://svn.example.com/repo/trunk/doc/202612", "single file url")
+
+let unvDirTarget = CommitTarget.resolve(
+    paths: ["/wc/doc/newdir"],
+    wcRoot: "/wc",
+    wcURL: "http://svn.example.com/repo/trunk",
+    entries: [StatusEntry(path: "/wc/doc/newdir", item: "unversioned", badge: .unversioned)],
+    isDirectory: { $0 == "/wc/doc/newdir" }
+)
+check(unvDirTarget.displayBasePath == "/wc/doc", "unversioned dir steps up display base")
+check(unvDirTarget.relativePath(for: "/wc/doc/newdir") == "newdir", "unversioned dir displays folder name")
 
 // 回归校验：父目录向上汇总的角标绝不能向下传染给干净的兄弟目录
 let rolledStatus = StatusFile(

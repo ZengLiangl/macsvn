@@ -82,12 +82,7 @@ final class FinderSyncController: FIFinderSync {
         switch menuKind {
         case .contextualMenuForItems:
             return contextMenu(paths: (controller.selectedItemURLs() ?? []).map(\.path))
-        case .contextualMenuForContainer:
-            if let selected = controller.selectedItemURLs(), !selected.isEmpty {
-                return NSMenu()
-            }
-            return contextMenu(paths: controller.targetedURL().map { [$0.path] } ?? [])
-        case .contextualMenuForSidebar:
+        case .contextualMenuForContainer, .contextualMenuForSidebar:
             return contextMenu(paths: controller.targetedURL().map { [$0.path] } ?? [])
         case .toolbarItemMenu:
             let settings = database.loadSettings()

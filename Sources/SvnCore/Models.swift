@@ -70,7 +70,7 @@ public enum StatusLabels {
         case "replaced": return "已替换"
         case "conflicted": return "有冲突"
         case "missing": return "缺失"
-        case "unversioned": return "未跟踪"
+        case "unversioned": return "未版本化"
         case "ignored": return "已忽略"
         case "obstructed": return "被阻塞"
         case "incomplete": return "未完成"
